@@ -1,0 +1,166 @@
+{
+  "schemaVersion": "1.0",
+  "generatedAt": "2026-12-05",
+  "sourceRoot": "./upstream (Framer Marketplace components)",
+  "sourceReadOnly": true,
+  "theme": "pure-white-light-only",
+  "fontSystem": "F4-math-journal-hybrid",
+  "summary": {
+    "totalComponents": 15,
+    "directReexports": 2,
+    "surgicalAdapters": 13,
+    "excludedByUser": ["0180", "0519", "0543", "1157"]
+  },
+  "components": [
+    {
+      "id": "0007",
+      "exportName": "DotGridBackground",
+      "originalFilename": "0007-dot-grid-background.js",
+      "localFilename": "0007-dot-grid-background.js",
+      "sourceBytes": 6549,
+      "sourceSha256": "F57DBFAAB39488F4A6ACE43C423FF939FEFA80B30A486CC75962E44685C0A101",
+      "mode": "direct-reexport",
+      "glueSummary": "Imports unmodified @dakota/0007-dot-grid-background.js directly; wraps with withFramerDefaults applying subtle cool-slate #CBD5E1 dotColor, 2px size, 28px spacing, and enforced pointerEvents: 'none'."
+    },
+    {
+      "id": "0035",
+      "exportName": "StatsSection",
+      "originalFilename": "0035-stats-section.js",
+      "localFilename": "0035-stats-section.js",
+      "sourceBytes": 7917,
+      "sourceSha256": "B59DD847A800A9A3FBBDE963B8047ADC72CE00F6B2A3523F776AA6E2267C2921",
+      "mode": "direct-reexport",
+      "glueSummary": "Imports unmodified @dakota/0035-stats-section.js directly; wraps with withFramerDefaults setting triggerOnView: false, snappy clamped duration >= 0.05s (default 0.24s) for live filter updates, and literal @fontsource family strings for 2D canvas width measurement."
+    },
+    {
+      "id": "0974",
+      "exportName": "MorphingDockNavbar",
+      "originalFilename": "0974-morphing-dock-navbar.js",
+      "localFilename": "0974-morphing-dock-navbar.js",
+      "sourceBytes": 21448,
+      "sourceSha256": "A1906E4239285804768CF605BAADA3F2773911993AE2DAFB2FEEB25C5980163E",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original SVG gooey filter, Bubble expanding motion.circles, reverse-masked sliding active tile, spring physics, and Lucide SVGs. Adds controlled activeId/activeIndex + onSelect callback, pure cool-light Slate default palette, optional per-item tabular badge count chip, compact visible labels ('All' default), BookOpen/GraduationCap Lucide paths, mobile compact row sizing, and F4 var(--font-sans)/var(--font-mono)."
+    },
+    {
+      "id": "2583",
+      "exportName": "TypewriterSearch",
+      "originalFilename": "2583-typewriter-search.js",
+      "localFilename": "2583-typewriter-search.js",
+      "sourceBytes": 9773,
+      "sourceSha256": "53D36A74CF676C7ADA84D281FCB8C3628ED43486D7CEB6E0E747935CD211DB76",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original typewriter placeholder loop, caret blink, search SVG, and pathLength spin-out clear button animation. Adds controlled value/onChange/onSubmit/onClear, forwardRef + inputRef, file:/// navigation block, synchronous clear state update with animated X exit, optional rightSlot inside pill, IC domain default hints, focus ring styling, and F4 var(--font-sans)."
+    },
+    {
+      "id": "0941",
+      "exportName": "SmartToggleSwitch",
+      "originalFilename": "0941-smart-toggle-switch.js",
+      "localFilename": "0941-smart-toggle-switch.js",
+      "sourceBytes": 8703,
+      "sourceSha256": "A11F82B4915FC3E4B24FD296ADF799791717C20099B0CDDCEC857068FA50F666",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original padding-box measured motion.div gliding pill and cubic-bezier tween curve. Adds controlled activeIndex/value + onChange, string or object options with optional count, ResizeObserver + document.fonts.ready re-measurement, file:/// link guard, keyboard ArrowLeft/ArrowRight navigation, size variants, cool monochrome defaults (#F1F2F4/#FFFFFF/#111827), and F4 font variables."
+    },
+    {
+      "id": "2782",
+      "exportName": "CMSFilterTabs",
+      "originalFilename": "2782-cms-filter-tabs.js",
+      "localFilename": "2782-cms-filter-tabs.js",
+      "sourceBytes": 10168,
+      "sourceSha256": "BF239451F7A73DB3B0D87C0AF233180B367123901708820FABB0D9E36D2E3524",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original LayoutGroup + motion.span layoutId='active-pill' spring animation, rounded monochrome pill styles, wrap/scroll modes, and FieldValue role. Adds controlled items prop, single & multi-select selected + onToggle callback, optional tabular count label, file:// safe history.replaceState no-op, pure cool monochrome defaults, and F4 font variables."
+    },
+    {
+      "id": "2266",
+      "exportName": "MultiSelectCombobox",
+      "originalFilename": "2266-multiselectcombobox.js",
+      "localFilename": "2266-multiselectcombobox.js",
+      "sourceBytes": 7035,
+      "sourceSha256": "591074305C113DA5FBD509E8C6156E1C693B13B62E9221A3D97F7EFCC4F3DF56",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original AnimatePresence chip popLayout animations, Backspace chip deletion, document.body portal dropdown, checkbox indicators, and rotating chevron. Adds controlled selected/onChange, array/object {value,label,count} items, fast memoized filtering capped at 80 rows for 1,397 institutions, viewport flip-up + horizontal clamping + scroll/resize tracking, scoped instance ID for outside-click, keyboard navigation, and F4 font variables."
+    },
+    {
+      "id": "0373",
+      "exportName": "PaperRow0373",
+      "originalFilename": "0373-ak-faq.js",
+      "localFilename": "0373-ak-faq.js",
+      "sourceBytes": 17422,
+      "sourceSha256": "748918BB35A3341E62C183EDE7A4663686A41F1A6CEDAC6C8E4F7681DBB6651E",
+      "mode": "surgical-adapter",
+      "glueSummary": "Extracts and preserves original #0373 accordion row geometry (1px #E5E7EB border, 10px radius, monospace index column, hover border highlight, rotating 22x22 circular '+' icon) as reusable forwardRef PaperRow0373 with framer-motion height reveal, density ('comfortable'/'compact'), checkbox/bookmark/detail/expand controls, quiet pure monochrome light defaults (removes #1D9E75 green and Space Grotesk), and F4 STIX Two Text title typography."
+    },
+    {
+      "id": "2321",
+      "exportName": "DrawerPopup",
+      "originalFilename": "2321-drawer-popup.js",
+      "localFilename": "2321-drawer-popup.js",
+      "sourceBytes": 10940,
+      "sourceSha256": "01A660A83C3AA0063EF29AA513F4517CFEB5652D153C1039C2CFEE76B05545D7",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original createPortal, AnimatePresence backdrop fade, and directional spring slide animation. Adds controlled open/onClose, side='right' default, generous min(580px, 92vw) desktop width, pure-white hairline/shadow/blur chrome, Escape & backdrop dismiss, safe body scroll lock restoration, automatic focus return on close, and headerSlot/children/footerSlot."
+    },
+    {
+      "id": "1821",
+      "exportName": "CopyField",
+      "originalFilename": "1821-copy-field.js",
+      "localFilename": "1821-copy-field.js",
+      "sourceBytes": 23896,
+      "sourceSha256": "D4E0FCE8D4C4CB1931FEF29FE0F024F5CABDC5D7231181AB596A04A934502C3B",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original pill card geometry, tactile press/hover spring micro-motion, SVG rect pathLength stroke chase, IconLayer crossfade, success pop, fail shake, and inline floating toast chip. Defaults masked=false & unmaskedOnly=true (full plaintext DOI readable immediately, hides eye toggle), stops stripping non-digit chars, uses file:/// safe synchronous execCommand('copy') fallback, adds pure-light palette, removes Clash Grotesk fallback -> F4 font variables."
+    },
+    {
+      "id": "1007",
+      "exportName": "DownloadPicker",
+      "originalFilename": "1007-download-picker.js",
+      "localFilename": "1007-download-picker.js",
+      "sourceBytes": 15696,
+      "sourceSha256": "A4D9518E5DE091DACFA5B9624B6EBD1DDE48A519325C72C2D5E42877C69D852B",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original split/single monochrome trigger, 1px divider, rotating Chevron, DownloadIcon SVG, AnimatePresence motion menu, clip-path backdrop, lineAbove separators, and MenuBorder. Wires onPrimaryClick() and per-item onSelect(item, index) callbacks for JS Blob downloads, async try/finally busy guard, high-contrast active chevron tint, zIndex 900, neutral badge styling, and F4 var(--font-sans)."
+    },
+    {
+      "id": "3048",
+      "exportName": "RangeNavigator",
+      "originalFilename": "3048-range-navigator.js",
+      "localFilename": "3048-range-navigator.js",
+      "sourceBytes": 10992,
+      "sourceSha256": "757E2B4E7CAD67BEE0D968BF55E6DB74D52AD9EDA623246750951C6012B04EC1",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original TOKENS.light palette, dashed grid, crosshair, miniature scrubber w/ mask overlays, accent window frame, left/right pill handles, and motion.path area reveal. Replaces hardcoded currency walk with real years (2000-2026), series counts, venueBreakdown + YoY delta tooltip, explicit CICC 2016 hiatus marker, controlled range/onChange/onCommit, keyboard ArrowLeft/ArrowRight + dblclick reset, crisp ResizeObserver SVG sizing (replaces CSS zoom), unique gradient useId, and 0-NaN guards."
+    },
+    {
+      "id": "0693",
+      "exportName": "CommitGrid",
+      "originalFilename": "0693-commit-grid.js",
+      "localFilename": "0693-commit-grid.js",
+      "sourceBytes": 12943,
+      "sourceSha256": "6D93486BF7625C83D8911108F91D4AB1B64855586177CA8E3807B276B1197181",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original rounded-square cell geometry (fillCell, cellSize, gap, cornerRadius), RGBA parsing, and ambient canvas mode when rows omitted. Adds data-driven 14 Topic x 27 Year heatmap matrix (mode 'count'|'share'), refined cool-slate/soft-blue 6-stop ramp (replaces acid green), cell/row/col cross-filter callbacks, 16* CICC 2016 hiatus note, horizontal scroll container, and viewport-clamped portal tooltip."
+    },
+    {
+      "id": "2861",
+      "exportName": "BarChartDiagram",
+      "originalFilename": "2861-bar-chart-diagram.js",
+      "localFilename": "2861-bar-chart-diagram.js",
+      "sourceBytes": 7934,
+      "sourceSha256": "EE2875945EAD6EB5E1AADA226BBFD2020CCC4E80F4E2BD311EB7BB2CBE5D6B12",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original rounded motion.rect bars, dashed light gridlines, pure-white hairline card, centered legend, and portal tooltip. Adds JS array data input, dynamic 1-3+ series support, vertical grouped/stacked + horizontal ranking orientations, onBarClick cross-filter + active highlight, nice-number Y scaling, X tick thinning for 27-year series, viewport-clamped tooltip, ResizeObserver layout, 0-NaN empty state, and F4 font variables."
+    },
+    {
+      "id": "1869",
+      "exportName": "CaseMetricCard",
+      "originalFilename": "1869-casemetriccard.js",
+      "localFilename": "1869-casemetriccard.js",
+      "sourceBytes": 40766,
+      "sourceSha256": "0BF751AF91BA6FE7E2E47E1DF224A6D88A23A066397A3F635EED2DA558CDFF88",
+      "mode": "surgical-adapter",
+      "glueSummary": "Preserves original two-column container-query layout, pure-white card + #F7F7F8 result panel, traveling progress sheen, hover light sweep, CTA underline animation, and <dl> stat rows. Adds leftSlot ReactNode (replaces fake wireframe), metricValue alias, dynamic stats[] array, onAction() button callback (no '#' jump), pure-metric-only smooth count-up, immediate visibility (entranceReveal=false default), light-only mono/tech presets, and F4 typography (weights 500-600)."
+    }
+  ]
+}

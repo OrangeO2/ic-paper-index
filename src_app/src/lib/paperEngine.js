@@ -1,0 +1,2330 @@
+/* ==========================================================================
+ * IEEE SSC Paper Explorer v2 — Hydration, Search, Disjunctive Facets,
+ * Analytics, Exports & DOI-keyed localStorage Engine (ES Module)
+ * Battle-tested logic ported verbatim from v1 `state.js` for 100% count &
+ * BibTeX/CSV fidelity.
+ * ========================================================================== */
+
+import { formatTitlePlainText } from './latexCore.js'
+
+export const STORAGE_KEY = 'ieee_ssc_explorer_v1'
+
+// Restrained cool-neutral / slate topic labels (no rainbow pill spam)
+export const TOPIC_META = {
+  'RF射频/功放/混频器': { short: 'RF 射频' },
+  '处理器/DSP/数字逻辑': { short: '处理器 / 数字' },
+  'PLL/DLL与时钟/频率合成': { short: 'PLL / 时钟' },
+  'ADC/DAC与数据转换': { short: '数据转换' },
+  '其他/待归类': { short: '其他' },
+  '存储器': { short: '存储器' },
+  '高速IO/SerDes与收发链路': { short: '高速 IO' },
+  '电源管理/电压转换': { short: '电源管理' },
+  '传感器/MEMS/生物医疗': { short: '传感 / 生物' },
+  '模拟电路基础': { short: '模拟基础' },
+  '图像传感器/成像': { short: '图像传感' },
+  '编辑部/索引/更正/评论': { short: '编辑部 / 更正' },
+  '器件/工艺/建模/可靠性': { short: '器件 / 工艺' },
+  '滤波器': { short: '滤波器' },
+}
+
+export const TOPIC_DISPLAY_ORDER = [
+  'RF射频/功放/混频器',
+  '处理器/DSP/数字逻辑',
+  'PLL/DLL与时钟/频率合成',
+  'ADC/DAC与数据转换',
+  '存储器',
+  '高速IO/SerDes与收发链路',
+  '电源管理/电压转换',
+  '传感器/MEMS/生物医疗',
+  '模拟电路基础',
+  '图像传感器/成像',
+  '器件/工艺/建模/可靠性',
+  '滤波器',
+  '其他/待归类',
+  '编辑部/索引/更正/评论',
+]
+
+export const QUICK_PRESETS = [
+  { id: 'all', label: '全部', kind: 'reset' },
+  { id: 'wpt', label: 'WPT / 整流器', kind: 'subtags', subtags: ['WPT / 无线供电', 'Rectifier / 整流器'] },
+  { id: 'simo', label: 'SIMO / DC-DC', kind: 'subtags', subtags: ['SIMO / 多路输出', 'Buck / Boost / DC-DC', 'SC / 混合转换器'] },
+  { id: 'ldo', label: 'LDO / 基准源', kind: 'subtags', subtags: ['LDO', '基准源 / Bandgap'] },
+  { id: 'comp', label: '比较器 / 运放', kind: 'subtags', subtags: ['比较器', '运放 / 缓冲器'] },
+  { id: 'adc', label: 'SAR / ΔΣ ADC', kind: 'subtags', subtags: ['SAR ADC', 'Delta-Sigma / DSM'] },
+  { id: 'pll', label: 'PLL / 时钟', kind: 'subtags', subtags: ['PLL / 频率合成', 'VCO / 振荡器'] },
+  { id: 'mmwave', label: '毫米波 / 射频', kind: 'subtags', subtags: ['毫米波 / mmWave', '相控阵 / 波束成形', 'PA 功放', 'LNA', '太赫兹 / Sub-THz'] },
+  { id: 'cim', label: '存内计算 / AI', kind: 'subtags', subtags: ['存内计算 / CIM', 'AI / 神经网络加速'] },
+  { id: 'recent3', label: '近三年', kind: 'years', range: [2024, 2026] },
+]
+
+export const STATUS_LABELS = {
+  unread: '未读',
+  want: '想读',
+  reading: '精读中',
+  done: '已读',
+}
+
+export const STATUS_OPTIONS = [
+  { value: 'unread', label: '未读' },
+  { value: 'want', label: '想读' },
+  { value: 'reading', label: '精读中' },
+  { value: 'done', label: '已读' },
+]
+
+export const DOC_TYPE_DISPLAY = {
+  '正式论文': '会议论文 (ISSCC/CICC)',
+  '论文': '期刊论文 (JSSC)',
+  '社论与导言': '社论与导言',
+  'Tutorial / Short Course': '会议短课 / Tutorial',
+  '更正与勘误': '更正与勘误',
+  '评论与回复': '评论与回复',
+  '撤稿声明(Notice of Violation)': '撤稿声明',
+  '综述或简报': '综述与简报',
+}
+
+export const VOL_TYPE_DISPLAY = {
+  'TUTORIAL / Tutorial': 'ISSCC Tutorial',
+  'Educational Session / Tutorial': 'CICC Tutorial',
+  'TUTORIAL / Short Course': 'ISSCC Short Course',
+  'Digest / Short Course': '早期 Short Course',
+}
+
+export function formatDocTypeLabel(raw) {
+  return DOC_TYPE_DISPLAY[raw] || raw || ''
+}
+
+export function formatVolTypeLabel(raw) {
+  return VOL_TYPE_DISPLAY[raw] || raw || ''
+}
+
+export const SEARCH_SCOPES = [
+  { value: 'all', label: '全部字段' },
+  { value: 'title', label: '仅标题' },
+  { value: 'authors', label: '仅作者' },
+  { value: 'aff', label: '仅单位' },
+  { value: 'doi', label: '仅 DOI' },
+]
+
+export const SORT_OPTIONS = [
+  { value: 'relevance:desc', label: '相关度' },
+  { value: 'year:desc', label: '年份 · 新→旧' },
+  { value: 'year:asc', label: '年份 · 旧→新' },
+  { value: 'venue:asc', label: '刊物 · A→Z' },
+  { value: 'title:asc', label: '标题 · A→Z' },
+  { value: 'aff:asc', label: '单位 · A→Z' },
+  { value: 'pages:desc', label: '页数 · 多→少' },
+]
+
+export const VENUE_ABBR = {
+  ISSCC: 'IEEE ISSCC',
+  CICC: 'IEEE CICC',
+  JSSC: 'IEEE J. Solid-State Circuits',
+}
+
+export function formatVenueAbbr(venue) {
+  return VENUE_ABBR[venue] || venue || ''
+}
+
+export function formatPageRange(pages) {
+  if (!pages) return ''
+  const s = String(pages).trim()
+  const m = s.match(/^(\d+)\s*[-–—]\s*(\d+)$/)
+  if (m) return `pp.\u202f${m[1]}\u2013${m[2]}`
+  const m2 = s.match(/(\d+)\s*[-–—]\s*(\d+)/)
+  if (m2) return `pp.\u202f${m2[1]}\u2013${m2[2]}`
+  return `p.\u202f${s}`
+}
+
+const EXCLUDED_NORMAFFS = {
+  '': true,
+  '未获取': true,
+  '无署名（编辑部）': true,
+}
+
+const EXCLUDED_AUTHORS = {
+  '': true,
+  'Reality Labs': true,
+  'Meta': true,
+}
+
+const NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ndash: '\u2013',
+  mdash: '\u2014',
+  micro: '\u00B5',
+  deg: '\u00B0',
+  plusmn: '\u00B1',
+  times: '\u00D7',
+  szlig: '\u00DF',
+  auml: '\u00E4', Auml: '\u00C4',
+  ouml: '\u00F6', Ouml: '\u00D6',
+  uuml: '\u00FC', Uuml: '\u00DC',
+  aacute: '\u00E1', Aacute: '\u00C1',
+  agrave: '\u00E0', Agrave: '\u00C0',
+  eacute: '\u00E9', Eacute: '\u00C9',
+  egrave: '\u00E8', Egrave: '\u00C8',
+  ecirc: '\u00EA', Ecirc: '\u00CA',
+  iacute: '\u00ED', Iacute: '\u00CD',
+  oacute: '\u00F3', Oacute: '\u00D3',
+  uacute: '\u00FA', Uacute: '\u00DA',
+  ntilde: '\u00F1', Ntilde: '\u00D1',
+  ccedil: '\u00E7', Ccedil: '\u00C7',
+}
+
+const ENTITY_RE = /&(?:#x([0-9a-fA-F]{1,6})|#([0-9]{1,7})|([a-zA-Z]{2,8}));/g
+
+/**
+ * Single-pass safe HTML entity decoder (never uses innerHTML, never double-decodes).
+ */
+export function decodeEntities(input) {
+  if (input === null || input === undefined) return ''
+  const s = String(input)
+  if (s.indexOf('&') === -1) return s
+  return s.replace(ENTITY_RE, (full, hex, dec, named) => {
+    if (hex) {
+      const cp = parseInt(hex, 16)
+      if (cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff)) {
+        try { return String.fromCodePoint(cp) } catch { return full }
+      }
+      return full
+    }
+    if (dec) {
+      const dcp = parseInt(dec, 10)
+      if (dcp > 0 && dcp <= 0x10ffff && !(dcp >= 0xd800 && dcp <= 0xdfff)) {
+        try { return String.fromCodePoint(dcp) } catch { return full }
+      }
+      return full
+    }
+    if (Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, named)) {
+      return NAMED_ENTITIES[named]
+    }
+    const low = named.toLowerCase()
+    return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, low) ? NAMED_ENTITIES[low] : full
+  })
+}
+
+export function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/* ---------- Domain-Aware IC Text Normalization ---------- */
+
+const NON_ASCII_RE = /[^\x00-\x7F]/
+const COMBINING_MARKS_RE = /[\u0300-\u036f]/g
+const UNICODE_DASH_RE = /[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g
+const UNICODE_SPACE_RE = /[\u00a0\u2000-\u200b\u202f\u205f\u3000]/g
+const SPECIAL_LATIN_MAP = {
+  ß: 'ss',
+  ø: 'o',
+  ł: 'l',
+  đ: 'd',
+  ð: 'd',
+  þ: 'th',
+  æ: 'ae',
+  œ: 'oe',
+}
+const SPECIAL_LATIN_RE = /[ßøłđðþæœ]/g
+
+const IC_UNIT_PATTERN =
+  'nm|um|mm|cm|ghz|mhz|khz|thz|hz|mv|uv|nv|kv|mw|uw|nw|kw|ma|ua|na|dbm|dbc|db|fs|ps|ns|us|ms|gb\\/s|gbps|mb\\/s|mbps|kb\\/s|kbps|tb\\/s|tbps|gs\\/s|gsps|ms\\/s|msps|ks\\/s|ksps|fj|pj|nj|uj|w\\/mm|w\\/cm|tops|gops|ppm'
+
+const NUM_UNIT_JOIN_RE = new RegExp(
+  `(\\d(?:\\.\\d+)?)[\\s-]+(${IC_UNIT_PATTERN})(?![a-z])`,
+  'g'
+)
+const NUM_RATE_FOLD_RE = /(\d(?:\.\d+)?)(g|m|k|t)(b|s)ps(?![a-z])/g
+const NUM_UNIT_TOKEN_RE = new RegExp(
+  `^\\d+(?:\\.\\d+)?(${IC_UNIT_PATTERN}|w|v)$`
+)
+const QUERY_UNIT_WORD_RE = new RegExp(
+  `^(?:${IC_UNIT_PATTERN})$`,
+  'i'
+)
+
+const DELTA_SIGMA_RE =
+  /(?:δ|delta)[\s-]*(?:σ|sigma)|(?:σ|sigma)[\s-]*(?:δ|delta)/g
+
+const UM_TO_NM = {
+  '0.11': '110', '.11': '110',
+  '0.13': '130', '.13': '130',
+  '0.15': '150', '.15': '150',
+  '0.18': '180', '.18': '180',
+  '0.25': '250', '.25': '250',
+  '0.35': '350', '.35': '350',
+  '0.5': '500', '0.50': '500', '.5': '500', '.50': '500',
+  '0.6': '600', '0.60': '600', '.6': '600', '.60': '600',
+  '0.8': '800', '0.80': '800', '.8': '800', '.80': '800',
+}
+
+const NM_TO_UM_DISPLAY = {
+  '110': '0?\\.11',
+  '130': '0?\\.13',
+  '150': '0?\\.15',
+  '180': '0?\\.18',
+  '250': '0?\\.25',
+  '350': '0?\\.35',
+  '500': '0?\\.50?',
+  '600': '0?\\.60?',
+  '800': '0?\\.80?',
+}
+
+const UM_NODE_EQUIV_RE =
+  /(?<![0-9])(0?\.(?:11|13|15|18|25|35|50?|60?|80?))um(?![a-z])/g
+
+const SI_UNIT_TOKENS = new Set([
+  'uw', 'mw', 'nw', 'kw',
+  'ua', 'ma', 'na',
+  'uv', 'mv', 'nv', 'kv',
+  'um', 'nm', 'mm', 'cm',
+  'ghz', 'mhz', 'khz', 'thz', 'hz',
+  'db', 'dbm', 'dbc',
+  'fs', 'ps', 'ns', 'us', 'ms',
+  'fj', 'pj', 'nj', 'uj',
+  'ppm',
+])
+
+const COMPOUND_JOIN_PAIRS = [
+  ['delta', 'sigma', 'delta-sigma'],
+  ['sigma', 'delta', 'sigma-delta'],
+  ['δ', 'σ', 'ΔΣ'],
+  ['σ', 'δ', 'ΣΔ'],
+  ['mm', 'wave', 'mm-wave'],
+  ['sub', 'thz', 'sub-thz'],
+  ['dc', 'dc', 'dc-dc'],
+  ['ac', 'dc', 'ac-dc'],
+  ['dc', 'ac', 'dc-ac'],
+  ['op', 'amp', 'op-amp'],
+  ['op', 'amps', 'op-amps'],
+  ['fin', 'fet', 'fin-fet'],
+  ['fd', 'soi', 'fd-soi'],
+]
+
+const DIACRITIC_CHAR_CLASS = {
+  a: '[aáàâäãåāăą]',
+  c: '[cçćĉċč]',
+  d: '[dďđð]',
+  e: '[eéèêëēĕėęě]',
+  g: '[gĝğġģ]',
+  i: '[iíìîïĩīĭįı]',
+  l: '[lłĺļľ]',
+  n: '[nñńņň]',
+  o: '[oóòôöõøōŏő]',
+  r: '[rŕŗř]',
+  s: '[sśŝşš]',
+  t: '[tţť]',
+  u: '[uúùûüūŭůűųμµ]',
+  y: '[yýÿŷ]',
+  z: '[zźżž]',
+}
+
+function foldBasicLatin(input) {
+  if (!input) return ''
+  let s = String(input).toLowerCase()
+  if (NON_ASCII_RE.test(s)) {
+    s = s
+      .replace(/[\u00b5\u03bc]/g, 'u')
+      .replace(/\u03c2/g, 'σ')
+      .replace(/\u2206/g, 'δ')
+      .replace(/\u2211/g, 'σ')
+      .replace(UNICODE_DASH_RE, '-')
+      .replace(UNICODE_SPACE_RE, ' ')
+      .replace(/[“”]/g, '"')
+      .replace(/[‘’]/g, "'")
+      .replace(SPECIAL_LATIN_RE, (ch) => SPECIAL_LATIN_MAP[ch] || ch)
+      .normalize('NFD')
+      .replace(COMBINING_MARKS_RE, '')
+  }
+  return s
+}
+
+/**
+ * Normalize text for IC domain search:
+ * - Diacritic folding (Beigné -> beigne, Pöppelmann -> poppelmann, Geläschus -> gelaschus, Rüschlikon -> ruschlikon)
+ * - Greek/symbol folding (μ/µ -> u, ΔΣ/ΣΔ/delta-sigma/sigma-delta -> deltasigma, dashes -> -)
+ * - Space/hyphen folding for IC terms (mm-wave, sub-thz, dc-dc, ac-dc, so-i, op-amp, fin-fet, fd-soi, ser-des)
+ * - Compact `<num><unit>` normalization (65 nm / 65-nm / 65nm -> 65nm, 38 Gb/s / 38Gbps -> 38gb/s)
+ * - Optional legacy micron <-> nm equivalence (0.18um <-> 180nm, 0.13um <-> 130nm, ...)
+ */
+export function normalizeSearchText(input, withNodeEquiv = true) {
+  if (!input) return ''
+  let s = foldBasicLatin(input)
+  if (
+    s.indexOf('delta') !== -1 ||
+    s.indexOf('sigma') !== -1 ||
+    s.indexOf('δ') !== -1 ||
+    s.indexOf('σ') !== -1
+  ) {
+    s = s.replace(DELTA_SIGMA_RE, 'deltasigma')
+  }
+  if (s.indexOf('-') !== -1 || s.indexOf(' ') !== -1) {
+    s = s
+      .replace(/\bmm[\s-]+wave\b/g, 'mmwave')
+      .replace(/\bsub[\s-]+thz\b/g, 'subthz')
+      .replace(/\bdc[\s-]+dc\b/g, 'dcdc')
+      .replace(/\bac[\s-]+dc\b/g, 'acdc')
+      .replace(/\bdc[\s-]+ac\b/g, 'dcac')
+      .replace(/\bso-i\b/g, 'soi')
+      .replace(/\bfd[\s-]+soi\b/g, 'fdsoi')
+      .replace(/\bop[\s-]+amp(s?)\b/g, 'opamp$1')
+      .replace(/\bfin[\s-]+fet(s?)\b/g, 'finfet$1')
+      .replace(/\bwi-fi\b/g, 'wifi')
+      .replace(/\bser-des\b/g, 'serdes')
+      .replace(NUM_UNIT_JOIN_RE, '$1$2')
+  }
+  if (s.indexOf('ps') !== -1) {
+    s = s.replace(NUM_RATE_FOLD_RE, '$1$2$3/s')
+  }
+  if (withNodeEquiv && s.indexOf('um') !== -1) {
+    s = s.replace(UM_NODE_EQUIV_RE, (_, num) => `${UM_TO_NM[num]}nm`)
+  }
+  return s
+}
+
+const ASCII_3_RE = /^[a-z]{1,3}$/
+const FIELD_ALIAS_MAP = {
+  title: 'title', t: 'title',
+  author: 'authors', au: 'authors', a: 'authors',
+  aff: 'aff', org: 'aff', inst: 'aff',
+  doi: 'doi',
+  venue: 'venue', v: 'venue',
+  year: 'year', y: 'year',
+  topic: 'topic',
+  tag: 'tag', subtag: 'tag',
+  proc: 'proc', process: 'proc', node: 'proc',
+}
+
+function parseYearConstraint(rawVal) {
+  const s = String(rawVal || '').trim().replace(UNICODE_DASH_RE, '-')
+  let m = s.match(/^(\d{4})$/)
+  if (m) {
+    const y = parseInt(m[1], 10)
+    return { kind: 'year', min: y, max: y, raw: rawVal }
+  }
+  m = s.match(/^(\d{4})(?:-|\.\.)(\d{4})$/)
+  if (m) {
+    const a = parseInt(m[1], 10)
+    const b = parseInt(m[2], 10)
+    return { kind: 'year', min: Math.min(a, b), max: Math.max(a, b), raw: rawVal }
+  }
+  m = s.match(/^(>=|<=|>|<)(\d{4})$/)
+  if (m) {
+    const op = m[1]
+    const y = parseInt(m[2], 10)
+    if (op === '>=') return { kind: 'year', min: y, max: 9999, raw: rawVal }
+    if (op === '>') return { kind: 'year', min: y + 1, max: 9999, raw: rawVal }
+    if (op === '<=') return { kind: 'year', min: 0, max: y, raw: rawVal }
+    return { kind: 'year', min: 0, max: y - 1, raw: rawVal }
+  }
+  return null
+}
+
+function escapeAccentPattern(str, allowMicroForU = false) {
+  let out = ''
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i]
+    if (ch === 'u' && !allowMicroForU) {
+      out += '[uúùûüūŭůűų][\\u0300-\\u036f]*'
+    } else if (Object.prototype.hasOwnProperty.call(DIACRITIC_CHAR_CLASS, ch)) {
+      out += `${DIACRITIC_CHAR_CLASS[ch]}[\\u0300-\\u036f]*`
+    } else if (ch === '-' || ch === ' ') {
+      out += '[\\s\\u202f\\-–—−]+'
+    } else {
+      out += escapeRegExp(ch)
+    }
+  }
+  return out
+}
+
+function buildAtomHighlightPattern(atom) {
+  if (!atom || atom.kind === 'year' || atom.kind === 'venue') return null
+  if (atom.isDoi) return escapeRegExp(atom.raw)
+
+  const norm = atom.norm
+  if (!norm) return null
+
+  if (norm === 'deltasigma') {
+    return '(?:[Δδ∆]|delta)[\\s\\u202f\\-–—−]*(?:[Σσς∑]|sigma)|(?:[Σσς∑]|sigma)[\\s\\u202f\\-–—−]*(?:[Δδ∆]|delta)'
+  }
+
+  if (atom.isWildcard) {
+    const stem = norm
+    if (/^[a-z0-9.\-]+$/.test(stem)) {
+      return `(?<![a-zA-Z0-9])${escapeAccentPattern(stem, false)}[a-zA-Z0-9\\u00c0-\\u024f]*`
+    }
+    return escapeRegExp(stem)
+  }
+
+  // Legacy nm <-> um node highlight (e.g. 0.18um highlights 0.18 μm AND 180 nm)
+  if (atom.nodeEquivNm && NM_TO_UM_DISPLAY[atom.nodeEquivNm]) {
+    const nm = atom.nodeEquivNm
+    const umPat = NM_TO_UM_DISPLAY[nm]
+    return `(?<![0-9.])(?:${umPat}[\\s\\u202f\\-–—−]*[uμµ]m|${nm}[\\s\\u202f\\-–—−]*nm)(?![a-zA-Z])`
+  }
+
+  // Compact `<num><unit>` highlight (65nm -> 65nm / 65 nm / 65-nm, 38gb/s -> 38 Gb/s / 38Gbps)
+  if (atom.isNumUnit) {
+    const mRate = norm.match(/^(\d+(?:\.\d+)?)(g|m|k|t)(b|s)\/s$/)
+    if (mRate) {
+      return `(?<![0-9.])${escapeRegExp(mRate[1])}[\\s\\u202f\\-–—−]*${mRate[2]}${mRate[3]}(?:\\/s|ps)(?![a-zA-Z])`
+    }
+    const mUnit = norm.match(/^(\d+(?:\.\d+)?)([a-z/]+)$/)
+    if (mUnit) {
+      const unitPat = mUnit[2]
+        .replace(/^u/, '[uμµ]')
+        .replace(/\//g, '\\s*\\/\\s*')
+      return `(?<![0-9.])${escapeRegExp(mUnit[1])}[\\s\\u202f\\-–—−]*${unitPat}(?![a-zA-Z])`
+    }
+  }
+
+  // SI unit token (uW -> μW / µW / uW, allowed after digits like 70µW)
+  if (atom.isSiUnit) {
+    const unitPat = norm.startsWith('u') ? `[uμµ]${escapeRegExp(norm.slice(1))}` : escapeRegExp(norm)
+    return `(?<![a-zA-Z])${unitPat}(?![a-zA-Z])`
+  }
+
+  // Compound IC terms
+  const compoundPats = {
+    mmwave: 'mm[\\s\\u202f\\-–—−]*wave',
+    subthz: 'sub[\\s\\u202f\\-–—−]*thz',
+    dcdc: 'dc[\\s\\u202f\\-–—−]*dc',
+    acdc: 'ac[\\s\\u202f\\-–—−]*dc',
+    dcac: 'dc[\\s\\u202f\\-–—−]*ac',
+    fdsoi: 'fd[\\s\\u202f\\-–—−]*soi',
+    opamp: 'op[\\s\\u202f\\-–—−]*amp',
+    opamps: 'op[\\s\\u202f\\-–—−]*amps',
+    finfet: 'fin[\\s\\u202f\\-–—−]*fet',
+    finfets: 'fin[\\s\\u202f\\-–—−]*fets',
+    wifi: 'wi[\\s\\u202f\\-–—−]*fi',
+    serdes: 'ser[\\s\\u202f\\-–—−]*des',
+  }
+  if (Object.prototype.hasOwnProperty.call(compoundPats, norm)) {
+    return `(?<![a-zA-Z0-9])${compoundPats[norm]}(?![a-zA-Z0-9])`
+  }
+
+  // Short 1-3 ASCII acronym word boundary (+ optional plural s)
+  if (atom.isShortAcronym) {
+    if (norm === 'io') return '(?<![a-zA-Z0-9])(?:ios?|i\\/o)(?![a-zA-Z0-9])'
+    return `(?<![a-zA-Z0-9])${escapeRegExp(norm)}s?(?![a-zA-Z0-9])`
+  }
+
+  // Multi-word phrase or mixed word
+  if (atom.isPhrase || norm.indexOf(' ') !== -1) {
+    const words = norm.split(/\s+/).filter(Boolean)
+    if (words.length > 0) {
+      const inner = words
+        .map((w) => {
+          if (w === 'deltasigma') {
+            return '(?:(?:[Δδ∆]|delta)[\\s\\u202f\\-–—−]*(?:[Σσς∑]|sigma)|(?:[Σσς∑]|sigma)[\\s\\u202f\\-–—−]*(?:[Δδ∆]|delta))'
+          }
+          if (Object.prototype.hasOwnProperty.call(compoundPats, w)) return compoundPats[w]
+          return escapeAccentPattern(w, w.startsWith('u') && SI_UNIT_TOKENS.has(w))
+        })
+        .join('[\\s\\u202f\\-–—−]+')
+      return inner
+    }
+  }
+
+  // General token (4+ letters, accented Latin, Greek like 8λ, or CJK)
+  if (/^[a-z0-9.\-/]+$/.test(norm)) {
+    return escapeAccentPattern(norm, false)
+  }
+  return escapeRegExp(norm).replace(/\s+/g, '[\\s\\u202f]+')
+}
+
+export function buildHighlightRegex(parsedQuery, targetField = 'all') {
+  if (!parsedQuery || !parsedQuery.valid || parsedQuery.empty) return null
+  if (parsedQuery.isRegex) {
+    try { return new RegExp(parsedQuery.raw, 'gi') } catch { return null }
+  }
+  const cache = parsedQuery._hiCache || (parsedQuery._hiCache = Object.create(null))
+  if (Object.prototype.hasOwnProperty.call(cache, targetField)) return cache[targetField]
+
+  const atoms = parsedQuery.positiveAtoms || []
+  const parts = []
+  const seen = Object.create(null)
+  for (let i = 0; i < atoms.length; i++) {
+    const a = atoms[i]
+    if (a.kind === 'year' || a.kind === 'venue') continue
+    if (targetField !== 'all' && a.field) {
+      if (a.field !== targetField && !(targetField === 'title' && a.field === 'proc')) {
+        continue
+      }
+    }
+    const pat = buildAtomHighlightPattern(a)
+    if (pat && !seen[pat]) {
+      seen[pat] = true
+      parts.push(pat)
+    }
+    if (parts.length >= 24) break
+  }
+  // Longer patterns first so phrases win over single words
+  parts.sort((a, b) => b.length - a.length)
+  let re = null
+  if (parts.length > 0) {
+    try { re = new RegExp(parts.join('|'), 'gi') } catch { re = null }
+  }
+  cache[targetField] = re
+  return re
+}
+
+function makeTextAtom(raw, field, isPhrase) {
+  const trimmed = String(raw || '').trim()
+  if (!trimmed) return null
+
+  if (field === 'year') {
+    const yc = parseYearConstraint(trimmed)
+    if (yc) return yc
+  }
+  if (field === 'venue') {
+    return {
+      kind: 'venue',
+      field: 'venue',
+      raw: trimmed,
+      norm: trimmed.toLowerCase(),
+    }
+  }
+
+  const isDoi = field === 'doi' || /^10\.\d{4,9}\//.test(trimmed)
+  if (isDoi) {
+    const low = trimmed.toLowerCase()
+    return {
+      kind: 'text',
+      field: field || null,
+      raw: trimmed,
+      norm: low,
+      isPhrase: Boolean(isPhrase),
+      isDoi: true,
+      isWildcard: false,
+      isShortAcronym: false,
+      isSiUnit: false,
+      isNumUnit: false,
+      nodeEquivNm: null,
+      re: null,
+      wordRe: null,
+    }
+  }
+
+  const isWildcard = !isPhrase && trimmed.length > 1 && trimmed.endsWith('*')
+  const rawBody = isWildcard ? trimmed.replace(/\*+$/, '') : trimmed
+  if (!rawBody) return null
+
+  const useNodeEquiv = field !== 'authors' && field !== 'aff'
+  const norm = normalizeSearchText(rawBody, useNodeEquiv).replace(/\s+/g, ' ').trim()
+  if (!norm) return null
+
+  if (isWildcard) {
+    const isAsciiStem = /^[a-z0-9.\-]+$/.test(norm)
+    return {
+      kind: 'text',
+      field: field || null,
+      raw: trimmed,
+      norm,
+      isPhrase: false,
+      isDoi: false,
+      isWildcard: true,
+      isShortAcronym: false,
+      isSiUnit: false,
+      isNumUnit: false,
+      nodeEquivNm: null,
+      re: isAsciiStem ? new RegExp(`(?<![a-z0-9])${escapeRegExp(norm)}[a-z0-9]*`) : null,
+      wordRe: isAsciiStem ? new RegExp(`(?<![a-z0-9])${escapeRegExp(norm)}[a-z0-9]*`) : null,
+    }
+  }
+
+  const isSiUnit = !isPhrase && SI_UNIT_TOKENS.has(norm)
+  const isShortAcronym = !isPhrase && !isSiUnit && ASCII_3_RE.test(norm)
+  const isNumUnit = !isPhrase && NUM_UNIT_TOKEN_RE.test(norm)
+  let nodeEquivNm = null
+  if (useNodeEquiv && isNumUnit) {
+    const mNm = norm.match(/^(\d+)nm$/)
+    if (mNm && Object.prototype.hasOwnProperty.call(NM_TO_UM_DISPLAY, mNm[1])) {
+      nodeEquivNm = mNm[1]
+    }
+  }
+
+  let re = null
+  let wordRe = null
+  if (isSiUnit) {
+    re = new RegExp(`(?<![a-z])${escapeRegExp(norm)}(?![a-z])`)
+    wordRe = re
+  } else if (isShortAcronym) {
+    re =
+      norm === 'io'
+        ? /(?<![a-z0-9])(?:ios?|i\/o)(?![a-z0-9])/
+        : new RegExp(`(?<![a-z0-9])${escapeRegExp(norm)}s?(?![a-z0-9])`)
+    wordRe = re
+  } else if (isNumUnit) {
+    re = new RegExp(`(?<![0-9.])${escapeRegExp(norm)}(?![a-z])`)
+    wordRe = re
+  } else if (isPhrase && norm.indexOf(' ') !== -1) {
+    const parts = norm.split(' ').filter(Boolean).map(escapeRegExp)
+    re = new RegExp(`(?<![a-z0-9])${parts.join('[\\s-]+')}(?![a-z0-9])`)
+    wordRe = re
+  } else if (/^[a-z0-9]+$/.test(norm)) {
+    wordRe = new RegExp(`(?<![a-z0-9])${escapeRegExp(norm)}s?(?![a-z0-9])`)
+  }
+
+  return {
+    kind: 'text',
+    field: field || null,
+    raw: rawBody,
+    norm,
+    isPhrase: Boolean(isPhrase),
+    isDoi: false,
+    isWildcard: false,
+    isShortAcronym,
+    isSiUnit,
+    isNumUnit,
+    nodeEquivNm,
+    re,
+    wordRe,
+  }
+}
+
+function parsePageCount(pg) {
+  if (!pg) return 0
+  const s = String(pg)
+  const m = s.match(/(\d+)\s*[-–—]\s*(\d+)/)
+  if (m) {
+    const a = parseInt(m[1], 10)
+    const b = parseInt(m[2], 10)
+    if (b >= a && b - a < 500) return b - a + 1
+  }
+  return /\b(\d+)\b/.test(s) ? 1 : 0
+}
+
+/**
+ * Hydrate compact tuple payload (`window.PAPERS_DB`) into indexed paper objects.
+ */
+export function hydrateDB(db) {
+  if (!db || !Array.isArray(db.rows)) {
+    throw new Error('Invalid PAPERS_DB payload')
+  }
+  const {
+    venues, sections, volTypes, docTypes, topics,
+    rawAffs, normAffs, subtags, procs, doiPrefixes, authorPool,
+  } = db
+  const authorsInterned = Boolean(db.authorsInterned)
+  const baseYear = db.meta && typeof db.meta.yearBase === 'number' ? db.meta.yearBase : 2000
+
+  const nonTechMap = Object.create(null)
+  for (const dt of (db.meta && db.meta.nonTechnicalDocTypes) || []) {
+    nonTechMap[dt] = true
+  }
+
+  const decodedRawAffs = new Array(rawAffs.length)
+  const normRawAffs = new Array(rawAffs.length)
+  for (let a = 0; a < rawAffs.length; a++) {
+    const dec = decodeEntities(rawAffs[a])
+    decodedRawAffs[a] = dec
+    normRawAffs[a] = normalizeSearchText(dec, false)
+  }
+  const normNormAffs = normAffs.map((x) => normalizeSearchText(x || '', false))
+  const normTopics = topics.map((x) => normalizeSearchText(x || '', false))
+  const normSubtags = subtags.map((x) => normalizeSearchText(x || '', true))
+  const normProcs = procs.map((x) => normalizeSearchText(x || '', true))
+  const normAuthorPool = authorsInterned
+    ? authorPool.map((x) => foldBasicLatin(x || ''))
+    : null
+
+  const rows = db.rows
+  const out = new Array(rows.length)
+
+  for (let id = 0; id < rows.length; id++) {
+    const r = rows[id]
+    const vIdx = r[0]
+    const yOff = r[1]
+    const sIdx = r[2]
+    const vtIdx = r[3]
+    const dtIdx = r[4]
+    const pg = r[5] || ''
+    const isEa = r[6] === 1
+    const title = r[7] || ''
+    const auField = r[8]
+    const afIdx = r[9]
+    const naIdx = r[10]
+    const tpIdx = r[11]
+    const stIds = r[12]
+    const prIds = r[13]
+    const dpIdx = r[14]
+    const ds = r[15] || ''
+
+    let authorList
+    let authors
+    let _authors
+    if (authorsInterned) {
+      const alen = auField.length
+      authorList = new Array(alen)
+      const normAu = new Array(alen)
+      for (let ai = 0; ai < alen; ai++) {
+        const idx = auField[ai]
+        authorList[ai] = authorPool[idx]
+        normAu[ai] = normAuthorPool[idx]
+      }
+      authors = alen > 0 ? authorList.join('; ') : ''
+      _authors = alen > 0 ? normAu.join('; ') : ''
+    } else {
+      authors = auField || ''
+      authorList = authors ? authors.split(';').map((x) => x.trim()).filter(Boolean) : []
+      _authors = foldBasicLatin(authors)
+    }
+
+    const stNames = stIds.map((si) => subtags[si])
+    const prNames = prIds.map((pi) => procs[pi])
+
+    const docType = docTypes[dtIdx]
+    const doi = doiPrefixes[dpIdx] + ds
+    const affRaw = rawAffs[afIdx] || ''
+    const affDisp = decodedRawAffs[afIdx] || ''
+    const normAff = normAffs[naIdx] || ''
+    const topic = topics[tpIdx] || ''
+    const hasRawLatex = title.indexOf('$') !== -1 || title.indexOf('\\') !== -1
+    const titlePlain = hasRawLatex ? formatTitlePlainText(title) : title
+    const _titleNorm = normalizeSearchText(titlePlain, true)
+    const _title = hasRawLatex ? `${_titleNorm}\n${foldBasicLatin(title)}` : _titleNorm
+
+    const _affRaw = normRawAffs[afIdx]
+    const _normAff = normNormAffs[naIdx]
+    const _affCombined = _normAff ? `${_normAff}\n${_affRaw}` : _affRaw
+    const _doi = doi.toLowerCase()
+    const _topic = normTopics[tpIdx] || ''
+    const _subtags = stIds.length > 0 ? stIds.map((si) => normSubtags[si]).join('\n') : ''
+    const _procs = prIds.length > 0 ? prIds.map((pi) => normProcs[pi]).join('\n') : ''
+    const _tags =
+      (_topic ? _topic : '') +
+      (_subtags ? `${_topic ? '\n' : ''}${_subtags}` : '') +
+      (_procs ? `${_topic || _subtags ? '\n' : ''}${_procs}` : '')
+
+    out[id] = {
+      id,
+      venue: venues[vIdx],
+      venueId: vIdx,
+      year: baseYear + yOff,
+      yearIdx: yOff,
+      section: sections[sIdx],
+      sectionId: sIdx,
+      vol_type: volTypes[vtIdx] || '',
+      volTypeId: vtIdx,
+      doc_type: docType,
+      docTypeId: dtIdx,
+      is_tech: !nonTechMap[docType],
+      pages: pg,
+      pagesFormatted: formatPageRange(pg),
+      pageCount: parsePageCount(pg),
+      is_ea: isEa,
+      title,
+      titlePlain,
+      hasRawLatex,
+      authors,
+      authorList,
+      authorIds: authorsInterned ? auField : null,
+      aff: affRaw,
+      aff_display: affDisp,
+      norm_aff: normAff,
+      normAffId: naIdx,
+      topic,
+      topicShort: (TOPIC_META[topic] && TOPIC_META[topic].short) || topic,
+      topicId: tpIdx,
+      subtags: stNames,
+      subtagIds: stIds,
+      process: prNames,
+      procIds: prIds,
+      doi,
+      doiUrl: doi ? `https://doi.org/${doi}` : '',
+      _venueL: venues[vIdx].toLowerCase(),
+      _title,
+      _titleSort: _titleNorm,
+      _authors,
+      _aff: _affCombined,
+      _affRaw,
+      _normAff,
+      _doi,
+      _topic,
+      _subtags,
+      _procs,
+      _tags,
+      _all:
+        `${_title}\n${_authors}\n${_affCombined}\n${_doi}` +
+        (_tags ? `\n${_tags}` : ''),
+    }
+  }
+  return out
+}
+
+/**
+ * Recursive-descent Boolean AST parser for IC queries (never throws).
+ * Supports:
+ * - Parentheses: `(buck OR boost) 28nm`, `-(SRAM OR DRAM)`
+ * - Operators: implicit space AND, uppercase `AND`, `OR` / `|`, `NOT`, `-term`, `-"phrase"`
+ * - ASCII `"..."` and Chinese `“...”` quoted phrases
+ * - Prefix wildcard: `rectif*`
+ * - Field prefixes: `title:`/`t:`, `author:`/`au:`/`a:`, `aff:`/`org:`/`inst:`, `doi:`,
+ *   `venue:`/`v:`, `year:`/`y:` (`2025`, `2022-2026`, `>=2024`, `<=2010`), `topic:`, `tag:`, `proc:`
+ * - Unit & compound coalescing: `65 nm` == `65nm` == `65-nm`, `delta sigma` == `ΔΣ`
+ */
+export function parseQuery(raw, isRegex) {
+  const text = raw === null || raw === undefined ? '' : String(raw)
+  const trimmed = text.trim()
+  const makeEmpty = () => ({
+    valid: true,
+    empty: true,
+    raw: text,
+    isRegex: Boolean(isRegex),
+    regex: null,
+    ast: null,
+    positiveAtoms: [],
+    positivePhrase: null,
+    highlightTerms: [],
+    hiRegex: null,
+    _hiCache: Object.create(null),
+    error: null,
+    notice: null,
+  })
+
+  if (!trimmed) return makeEmpty()
+
+  if (isRegex) {
+    try {
+      const re = new RegExp(trimmed, 'i')
+      return {
+        ...makeEmpty(),
+        empty: false,
+        raw: trimmed,
+        isRegex: true,
+        regex: re,
+      }
+    } catch (err) {
+      return {
+        ...makeEmpty(),
+        valid: false,
+        empty: false,
+        raw: trimmed,
+        isRegex: true,
+        error: err && err.message ? err.message : '无效的正则表达式',
+      }
+    }
+  }
+
+  const notices = []
+  const addNotice = (msg) => {
+    if (!notices.includes(msg)) notices.push(msg)
+  }
+
+  const rawTokens = []
+  let i = 0
+  const len = trimmed.length
+
+  const isStopChar = (c) => /\s/.test(c) || c === '(' || c === ')' || c === '|' || c === '（' || c === '）'
+
+  while (i < len) {
+    const ch = trimmed[i]
+    if (/\s/.test(ch)) { i++; continue }
+    if (ch === '(' || ch === '（') { rawTokens.push({ type: 'lparen' }); i++; continue }
+    if (ch === ')' || ch === '）') { rawTokens.push({ type: 'rparen' }); i++; continue }
+    if (ch === '|') { rawTokens.push({ type: 'or' }); i++; continue }
+
+    // Leading negation `-` (e.g. `-SRAM`, `-"power amp"`, `-(a OR b)`, `-author:Smith`)
+    if (
+      (ch === '-' || ch === '−') &&
+      i + 1 < len &&
+      !/\s/.test(trimmed[i + 1]) &&
+      trimmed[i + 1] !== '|' &&
+      trimmed[i + 1] !== ')' &&
+      trimmed[i + 1] !== '）'
+    ) {
+      rawTokens.push({ type: 'not' })
+      i++
+      continue
+    }
+
+    // Quoted exact phrase (ASCII "..." or Chinese “...”)
+    if (ch === '"' || ch === '“') {
+      const closeCh = ch === '“' ? '”' : '"'
+      i++
+      const startQ = i
+      while (i < len && trimmed[i] !== closeCh && !(closeCh === '”' && trimmed[i] === '"')) {
+        if (trimmed[i] === '\\' && i + 1 < len && trimmed[i + 1] === '"') { i += 2; continue }
+        i++
+      }
+      const phrase = trimmed.slice(startQ, i).replace(/\\"/g, '"').trim()
+      if (i < len && (trimmed[i] === closeCh || (closeCh === '”' && trimmed[i] === '"'))) {
+        i++
+      } else {
+        addNotice('引号未闭合，已自动按结尾补全')
+      }
+      if (phrase) rawTokens.push({ type: 'atom', field: null, raw: phrase, isPhrase: true })
+      continue
+    }
+
+    // Word or field:value (including field:"quoted phrase")
+    const start = i
+    while (i < len && !isStopChar(trimmed[i]) && trimmed[i] !== '"' && trimmed[i] !== '“') i++
+    const word = trimmed.slice(start, i)
+
+    // Field prefix with adjacent quoted value: e.g. author:"Kofi Makinwa" or title:“active rectifier”
+    if (word.endsWith(':') && i < len && (trimmed[i] === '"' || trimmed[i] === '“')) {
+      const pfx = word.slice(0, -1).toLowerCase()
+      const mapped = Object.prototype.hasOwnProperty.call(FIELD_ALIAS_MAP, pfx) ? FIELD_ALIAS_MAP[pfx] : null
+      const closeCh = trimmed[i] === '“' ? '”' : '"'
+      i++
+      const startQ = i
+      while (i < len && trimmed[i] !== closeCh && !(closeCh === '”' && trimmed[i] === '"')) {
+        if (trimmed[i] === '\\' && i + 1 < len && trimmed[i + 1] === '"') { i += 2; continue }
+        i++
+      }
+      const phrase = trimmed.slice(startQ, i).replace(/\\"/g, '"').trim()
+      if (i < len && (trimmed[i] === closeCh || (closeCh === '”' && trimmed[i] === '"'))) i++
+      else addNotice('引号未闭合，已自动按结尾补全')
+      if (phrase) {
+        rawTokens.push({
+          type: 'atom',
+          field: mapped,
+          raw: mapped ? phrase : `${word}${phrase}`,
+          isPhrase: true,
+        })
+      }
+      continue
+    }
+
+    if (word === 'OR') { rawTokens.push({ type: 'or' }); continue }
+    if (word === 'AND') { rawTokens.push({ type: 'and' }); continue }
+    if (word === 'NOT') { rawTokens.push({ type: 'not' }); continue }
+
+    const colonIdx = word.indexOf(':')
+    if (colonIdx > 0 && colonIdx < word.length - 1) {
+      const pfx = word.slice(0, colonIdx).toLowerCase()
+      if (Object.prototype.hasOwnProperty.call(FIELD_ALIAS_MAP, pfx)) {
+        const mapped = FIELD_ALIAS_MAP[pfx]
+        const val = word.slice(colonIdx + 1)
+        if (mapped === 'year' && !parseYearConstraint(val)) {
+          addNotice(`无法识别的年份格式「${word}」，已按普通词搜索`)
+          rawTokens.push({ type: 'atom', field: null, raw: word, isPhrase: false })
+        } else {
+          rawTokens.push({ type: 'atom', field: mapped, raw: val, isPhrase: false })
+        }
+        continue
+      }
+    }
+
+    if (word) {
+      rawTokens.push({ type: 'atom', field: null, raw: word, isPhrase: false })
+    }
+  }
+
+  // Coalesce adjacent `<num> <unit>` (e.g. `65 nm` -> `65nm`, `38 Gb/s` -> `38Gb/s`, `3.2 W/mm` -> `3.2W/mm`)
+  // and canonical 2-word IC pairs (`delta sigma` -> `delta-sigma`, `mm wave` -> `mm-wave`, ...)
+  const tokens = []
+  for (let t = 0; t < rawTokens.length; t++) {
+    const cur = rawTokens[t]
+    const nxt = rawTokens[t + 1]
+    if (
+      cur.type === 'atom' &&
+      !cur.isPhrase &&
+      nxt &&
+      nxt.type === 'atom' &&
+      !nxt.isPhrase &&
+      nxt.field === null &&
+      cur.field !== 'doi' &&
+      cur.field !== 'year' &&
+      cur.field !== 'venue' &&
+      cur.field !== 'authors'
+    ) {
+      const nxtFolded = foldBasicLatin(nxt.raw)
+      if (/^\d+(?:\.\d+)?$/.test(cur.raw) && QUERY_UNIT_WORD_RE.test(nxtFolded)) {
+        tokens.push({ type: 'atom', field: cur.field, raw: `${cur.raw}${nxt.raw}`, isPhrase: false })
+        t++
+        continue
+      }
+      const curFolded = foldBasicLatin(cur.raw)
+      let joined = null
+      for (let p = 0; p < COMPOUND_JOIN_PAIRS.length; p++) {
+        const pair = COMPOUND_JOIN_PAIRS[p]
+        if (curFolded === pair[0] && nxtFolded === pair[1]) {
+          joined = pair[2]
+          break
+        }
+      }
+      if (joined) {
+        tokens.push({ type: 'atom', field: cur.field, raw: joined, isPhrase: false })
+        t++
+        continue
+      }
+    }
+    tokens.push(cur)
+  }
+
+  // Recursive-descent parser
+  let pos = 0
+  const peek = () => tokens[pos] || null
+
+  function parseOr() {
+    let left = parseAnd()
+    while (peek() && peek().type === 'or') {
+      pos++
+      const right = parseAnd()
+      if (!left) {
+        left = right
+        addNotice('检测到多余的 OR 运算符，已自动忽略')
+      } else if (!right) {
+        addNotice('检测到末尾悬空的 OR 运算符，已自动忽略')
+      } else {
+        left = left.op === 'or' ? { op: 'or', items: [...left.items, right] } : { op: 'or', items: [left, right] }
+      }
+    }
+    return left
+  }
+
+  function parseAnd() {
+    const items = []
+    while (pos < tokens.length) {
+      const tk = peek()
+      if (!tk || tk.type === 'or' || tk.type === 'rparen') break
+      if (tk.type === 'and') {
+        pos++
+        if (items.length === 0 || !peek() || peek().type === 'or' || peek().type === 'rparen') {
+          addNotice('检测到多余的 AND 运算符，已自动忽略')
+        }
+        continue
+      }
+      const node = parseUnary()
+      if (node) items.push(node)
+    }
+    if (items.length === 0) return null
+    if (items.length === 1) return items[0]
+    return { op: 'and', items }
+  }
+
+  function parseUnary() {
+    const tk = peek()
+    if (!tk) return null
+    if (tk.type === 'not') {
+      pos++
+      const inner = parseUnary()
+      if (!inner) {
+        addNotice('检测到悬空的否定符，已自动忽略')
+        return null
+      }
+      return { op: 'not', item: inner }
+    }
+    if (tk.type === 'lparen') {
+      pos++
+      const inner = parseOr()
+      if (peek() && peek().type === 'rparen') {
+        pos++
+      } else {
+        addNotice('括号未闭合，已自动忽略多余括号')
+      }
+      return inner
+    }
+    if (tk.type === 'atom') {
+      pos++
+      const atom = makeTextAtom(tk.raw, tk.field, tk.isPhrase)
+      return atom ? { op: 'atom', atom } : null
+    }
+    pos++
+    return null
+  }
+
+  const rootParts = []
+  while (pos < tokens.length) {
+    if (peek().type === 'rparen') {
+      addNotice('检测到多余的右括号，已自动忽略')
+      pos++
+      continue
+    }
+    const expr = parseOr()
+    if (expr) rootParts.push(expr)
+    else if (pos < tokens.length) pos++
+  }
+
+  const ast =
+    rootParts.length === 0
+      ? null
+      : rootParts.length === 1
+      ? rootParts[0]
+      : { op: 'and', items: rootParts }
+
+  if (!ast) return makeEmpty()
+
+  // Collect positive (non-negated) atoms for relevance ranking & highlighting
+  const positiveAtoms = []
+  const seenAtomKey = Object.create(null)
+  const barePositiveWords = []
+  function collectPositive(node, negated) {
+    if (!node) return
+    if (node.op === 'not') { collectPositive(node.item, !negated); return }
+    if (node.op === 'and' || node.op === 'or') {
+      for (let k = 0; k < node.items.length; k++) collectPositive(node.items[k], negated)
+      return
+    }
+    if (node.op === 'atom' && !negated) {
+      const a = node.atom
+      const key = `${a.kind}:${a.field || ''}:${a.norm || a.raw}:${a.isWildcard ? '*' : ''}`
+      if (!seenAtomKey[key]) {
+        seenAtomKey[key] = true
+        positiveAtoms.push(a)
+      }
+      if (a.kind === 'text' && !a.field && !a.isWildcard && !a.isDoi) {
+        barePositiveWords.push(a.norm)
+      }
+    }
+  }
+  collectPositive(ast, false)
+
+  // Construct optional exact multi-word positive phrase regex for relevance bonus
+  let positivePhrase = null
+  if (barePositiveWords.length >= 2) {
+    const joined = barePositiveWords.join(' ').split(/\s+/).filter(Boolean)
+    if (joined.length >= 2 && joined.length <= 8) {
+      try {
+        positivePhrase = new RegExp(`(?<![a-z0-9])${joined.map(escapeRegExp).join('[\\s-]+')}(?![a-z0-9])`)
+      } catch {
+        positivePhrase = null
+      }
+    }
+  }
+
+  const parsed = {
+    valid: true,
+    empty: false,
+    raw: trimmed,
+    rawNorm: normalizeSearchText(trimmed, true),
+    isRegex: false,
+    regex: null,
+    ast,
+    positiveAtoms,
+    positivePhrase,
+    highlightTerms: positiveAtoms.filter((a) => a.kind === 'text').map((a) => a.raw),
+    hiRegex: null,
+    _hiCache: Object.create(null),
+    error: null,
+    notice: notices.length > 0 ? notices[0] : null,
+  }
+  parsed.hiRegex = buildHighlightRegex(parsed, 'all')
+  return parsed
+}
+
+function getHaystack(paper, field) {
+  if (field === 'title') return paper._title
+  if (field === 'authors') return paper._authors
+  if (field === 'aff') return paper._aff
+  if (field === 'doi') return paper._doi
+  if (field === 'topic') return paper._topic
+  if (field === 'tag') return paper._subtags
+  if (field === 'proc') return paper._procs
+  return paper._all
+}
+
+function getRawFieldForRegex(paper, scope) {
+  if (scope === 'title') return paper.hasRawLatex ? `${paper.titlePlain}\n${paper.title}` : paper.title
+  if (scope === 'authors') return paper.authors
+  if (scope === 'aff') return paper.norm_aff ? `${paper.norm_aff}\n${paper.aff_display}` : paper.aff_display
+  if (scope === 'doi') return paper.doi
+  return (
+    `${paper.titlePlain}${paper.hasRawLatex ? `\n${paper.title}` : ''}\n${paper.authors}\n${paper.norm_aff}\n${paper.aff_display}\n${paper.doi}` +
+    (paper.topic ? `\n${paper.topic}` : '') +
+    (paper.subtags.length ? `\n${paper.subtags.join('\n')}` : '') +
+    (paper.process.length ? `\n${paper.process.join('\n')}` : '')
+  )
+}
+
+function matchAtomInText(atom, hay) {
+  if (!hay) return false
+  if (atom.re) return atom.re.test(hay)
+  return hay.indexOf(atom.norm) !== -1
+}
+
+function matchAtom(paper, atom, defaultScope) {
+  if (atom.kind === 'year') {
+    return paper.year >= atom.min && paper.year <= atom.max
+  }
+  if (atom.kind === 'venue') {
+    return paper._venueL === atom.norm || paper._venueL.indexOf(atom.norm) !== -1
+  }
+  const targetField = atom.field || defaultScope || 'all'
+  if (targetField === 'doi') {
+    return paper._doi.indexOf(atom.raw.toLowerCase()) !== -1
+  }
+  if (targetField === 'proc') {
+    return matchAtomInText(atom, paper._procs) || matchAtomInText(atom, paper._title)
+  }
+  return matchAtomInText(atom, getHaystack(paper, targetField))
+}
+
+function evalAst(paper, node, defaultScope) {
+  if (!node) return true
+  if (node.op === 'atom') return matchAtom(paper, node.atom, defaultScope)
+  if (node.op === 'not') return !evalAst(paper, node.item, defaultScope)
+  if (node.op === 'and') {
+    for (let i = 0; i < node.items.length; i++) {
+      if (!evalAst(paper, node.items[i], defaultScope)) return false
+    }
+    return true
+  }
+  if (node.op === 'or') {
+    for (let i = 0; i < node.items.length; i++) {
+      if (evalAst(paper, node.items[i], defaultScope)) return true
+    }
+    return false
+  }
+  return true
+}
+
+export function matchPaperQuery(paper, parsed, scope) {
+  if (!parsed || parsed.empty || !parsed.valid) return true
+  if (parsed.isRegex) return parsed.regex.test(getRawFieldForRegex(paper, scope))
+  return evalAst(paper, parsed.ast, scope || 'all')
+}
+
+/**
+ * Deterministic relevance score for matched papers:
+ * exact DOI (+200) > exact title phrase (+120) > whole-word title (+45 + all-in-title bonus +40)
+ * > substring/unit-equiv title (+22) > author / normalized aff (+32) > subtag/proc/topic (+18)
+ * > raw affiliation (+10), plus subtle recency tie-breaker `(year - 2000) * 0.25`.
+ */
+export function scorePaperRelevance(paper, parsed, scope = 'all') {
+  if (!parsed || parsed.empty || !parsed.valid) {
+    return (paper.year - 2000) * 0.25
+  }
+  let score = (paper.year - 2000) * 0.25
+  if (parsed.isRegex) {
+    if (parsed.regex.test(paper.titlePlain || paper.title)) score += 60
+    else if (parsed.regex.test(paper.authors) || parsed.regex.test(paper.norm_aff)) score += 32
+    else score += 12
+    return score
+  }
+
+  const rawLow = parsed.raw.toLowerCase()
+  if (paper._doi && (paper._doi === rawLow || paper._doi === rawLow.replace(/^doi:/, ''))) {
+    score += 200
+  }
+
+  if (parsed.positivePhrase && parsed.positivePhrase.test(paper._title)) {
+    score += 120
+  }
+
+  const atoms = parsed.positiveAtoms || []
+  let textAtomCount = 0
+  let titleHits = 0
+
+  for (let i = 0; i < atoms.length; i++) {
+    const a = atoms[i]
+    if (a.kind === 'year' || a.kind === 'venue') continue
+    textAtomCount++
+
+    if (a.isDoi) {
+      if (paper._doi === a.norm) score += 200
+      else if (paper._doi.indexOf(a.norm) !== -1) score += 110
+      continue
+    }
+
+    if (a.isPhrase && matchAtomInText(a, paper._title)) {
+      score += 120
+      titleHits++
+    } else if (a.wordRe && a.wordRe.test(paper._title)) {
+      score += 45
+      titleHits++
+    } else if (matchAtomInText(a, paper._title)) {
+      score += 22
+      titleHits++
+    }
+
+    if (matchAtomInText(a, paper._authors)) {
+      score += a.field === 'authors' || scope === 'authors' ? 56 : 32
+    }
+    if (matchAtomInText(a, paper._normAff)) {
+      score += a.field === 'aff' || scope === 'aff' ? 56 : 32
+    } else if (matchAtomInText(a, paper._affRaw)) {
+      score += a.field === 'aff' || scope === 'aff' ? 28 : 10
+    }
+    if (matchAtomInText(a, paper._tags)) {
+      score += a.field === 'tag' || a.field === 'proc' || a.field === 'topic' ? 36 : 18
+    }
+  }
+
+  if (textAtomCount >= 2 && titleHits === textAtomCount) {
+    score += 40
+  }
+  return score
+}
+
+export function createDefaultFilters() {
+  return {
+    tab: 'explore', // 'explore' | 'insights' | 'saved'
+    query: '',
+    scope: 'all', // 'all' | 'title' | 'authors' | 'aff' | 'doi'
+    isRegex: false,
+    venues: [], // [] = all; ['ISSCC'] / ['CICC'] / ['JSSC']
+    yearRange: [2000, 2026],
+    hideNonTech: true, // DEFAULT ON -> 17,471 technical papers
+    tutorialOnly: false,
+    eaOnly: false,
+    volTypes: [],
+    docTypes: [],
+    topics: [],
+    subtags: [],
+    subtagMode: 'or',
+    procs: [],
+    procMode: 'or',
+    normAffs: [],
+    author: null,
+    savedFilter: 'all', // 'all' | 'starred' | 'want' | 'reading' | 'done' | 'noted'
+    sortBy: 'year',
+    sortDir: 'desc',
+  }
+}
+
+export function isPresetActive(filters, preset) {
+  if (!preset) return false
+  if (preset.kind === 'reset') {
+    return (
+      filters.subtags.length === 0 &&
+      filters.yearRange[0] === 2000 &&
+      filters.yearRange[1] === 2026
+    )
+  }
+  if (preset.kind === 'subtags') {
+    if (!filters.subtags.length) return false
+    return preset.subtags.every((t) => filters.subtags.includes(t))
+  }
+  if (preset.kind === 'years') {
+    return filters.yearRange[0] === preset.range[0] && filters.yearRange[1] === preset.range[1]
+  }
+  if (preset.kind === 'ea') {
+    return Boolean(filters.eaOnly)
+  }
+  return false
+}
+
+export function applyPresetToggle(filters, presetId) {
+  const preset = QUICK_PRESETS.find((p) => p.id === presetId)
+  if (!preset) return filters
+  const next = {
+    ...filters,
+    subtags: filters.subtags.slice(),
+    yearRange: [filters.yearRange[0], filters.yearRange[1]],
+  }
+  if (preset.kind === 'reset') {
+    next.subtags = []
+    next.yearRange = [2000, 2026]
+    return next
+  }
+  if (preset.kind === 'subtags') {
+    const active = isPresetActive(filters, preset)
+    if (active) {
+      const keep = Object.create(null)
+      for (const other of QUICK_PRESETS) {
+        if (other.id !== preset.id && other.kind === 'subtags' && isPresetActive(filters, other)) {
+          for (const t of other.subtags) keep[t] = true
+        }
+      }
+      next.subtags = next.subtags.filter((t) => !preset.subtags.includes(t) || keep[t])
+    } else {
+      for (const t of preset.subtags) {
+        if (!next.subtags.includes(t)) next.subtags.push(t)
+      }
+      next.subtagMode = 'or'
+    }
+  } else if (preset.kind === 'years') {
+    next.yearRange = isPresetActive(filters, preset)
+      ? [2000, 2026]
+      : [preset.range[0], preset.range[1]]
+  } else if (preset.kind === 'ea') {
+    next.eaOnly = !next.eaOnly
+    if (next.eaOnly) {
+      next.tutorialOnly = false
+      next.volTypes = []
+    }
+  }
+  return next
+}
+
+export function matchSavedFilter(paper, savedFilter, store) {
+  if (!store) return false
+  const doi = paper.doi
+  const starred = Boolean(store.bookmarks && store.bookmarks[doi])
+  const st = (store.status && store.status[doi]) || 'unread'
+  const hasNote = Boolean(store.notes && store.notes[doi] && store.notes[doi].trim().length > 0)
+  if (savedFilter === 'starred') return starred
+  if (savedFilter === 'want') return st === 'want'
+  if (savedFilter === 'reading') return st === 'reading'
+  if (savedFilter === 'done') return st === 'done'
+  if (savedFilter === 'noted') return hasNote
+  return starred || st !== 'unread' || hasNote
+}
+
+function buildSet(arr) {
+  if (!arr || arr.length === 0) return null
+  const map = Object.create(null)
+  for (let i = 0; i < arr.length; i++) map[arr[i]] = true
+  return map
+}
+
+function matchTagList(paperTags, selectedArr, selectedSet, mode) {
+  if (!selectedSet) return true
+  if (paperTags.length === 0) return false
+  if (mode === 'and') {
+    for (let i = 0; i < selectedArr.length; i++) {
+      if (paperTags.indexOf(selectedArr[i]) === -1) return false
+    }
+    return true
+  }
+  for (let j = 0; j < paperTags.length; j++) {
+    if (selectedSet[paperTags[j]]) return true
+  }
+  return false
+}
+
+/**
+ * Single-pass filter + exact disjunctive facet accumulation (17,923 rows in <8 ms).
+ */
+export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) {
+  const pq = parsedQuery || parseQuery(filters.query, filters.isRegex)
+  const scope = filters.scope || 'all'
+  const tab = filters.tab || 'explore'
+  const yMin = filters.yearRange ? filters.yearRange[0] : 2000
+  const yMax = filters.yearRange ? filters.yearRange[1] : 2026
+  const yearFiltered = yMin > 2000 || yMax < 2026
+
+  const venueSet = buildSet(filters.venues)
+  const docTypeSet = buildSet(filters.docTypes)
+  const volTypeSet = buildSet(filters.volTypes)
+  const topicSet = buildSet(filters.topics)
+  const subtagSet = buildSet(filters.subtags)
+  const procSet = buildSet(filters.procs)
+  const affSet = buildSet(filters.normAffs)
+  const authorTarget = filters.author || null
+  const hideNonTech = Boolean(filters.hideNonTech)
+  const tutOnly = Boolean(filters.tutorialOnly) || tab === 'tutorials'
+  const eaOnly = Boolean(filters.eaOnly)
+  const savedTab = tab === 'saved'
+  const savedFilter = filters.savedFilter || 'all'
+  const subtagMode = filters.subtagMode || 'or'
+  const procMode = filters.procMode || 'or'
+
+  const venueCounts = { ISSCC: 0, CICC: 0, JSSC: 0 }
+  const matchedVenueCounts = { ISSCC: 0, CICC: 0, JSSC: 0 }
+  const topicCounts = new Int32Array(db.topics.length)
+  const docTypeCounts = new Int32Array(db.docTypes.length)
+  const subtagCounts = new Int32Array(db.subtags.length)
+  const procCounts = new Int32Array(db.procs.length)
+  const normAffCounts = new Int32Array(db.normAffs.length)
+  const volTypeCounts = Object.create(null)
+  let nonTechCount = 0
+  let tutorialCount = 0
+  let eaCount = 0
+
+  const brushByVenueYear = {
+    ISSCC: new Array(27).fill(0),
+    CICC: new Array(27).fill(0),
+    JSSC: new Array(27).fill(0),
+  }
+
+  const matched = []
+  const F_VENUE = 1
+  const F_YEAR = 2
+  const F_NONTECH = 4
+  const F_TUT = 8
+  const F_EA = 16
+  const F_DOCTYPE = 32
+  const F_TOPIC = 64
+  const F_SUBTAG = 128
+  const F_PROC = 256
+  const F_AFF = 512
+  const F_VOLTYPE = 1024
+
+  for (let i = 0; i < allRows.length; i++) {
+    const p = allRows[i]
+    if (savedTab && !matchSavedFilter(p, savedFilter, userStore)) continue
+    if (tab === 'tutorials' && p.sectionId !== 1) continue
+    if (authorTarget && p.authorList.indexOf(authorTarget) === -1) continue
+    if (!matchPaperQuery(p, pq, scope)) continue
+
+    let fail = 0
+    if (venueSet && !venueSet[p.venue]) fail |= F_VENUE
+    if (yearFiltered && (p.year < yMin || p.year > yMax)) fail |= F_YEAR
+    if (hideNonTech && !p.is_tech) fail |= F_NONTECH
+    if (tutOnly && p.sectionId !== 1) fail |= F_TUT
+    if (eaOnly && !p.is_ea) fail |= F_EA
+    if (docTypeSet && !docTypeSet[p.doc_type]) fail |= F_DOCTYPE
+    if (volTypeSet && tutOnly && !volTypeSet[p.vol_type]) fail |= F_VOLTYPE
+    if (topicSet && !topicSet[p.topic]) fail |= F_TOPIC
+    if (subtagSet && !matchTagList(p.subtags, filters.subtags, subtagSet, subtagMode)) fail |= F_SUBTAG
+    if (procSet && !matchTagList(p.process, filters.procs, procSet, procMode)) fail |= F_PROC
+    if (affSet && !affSet[p.norm_aff]) fail |= F_AFF
+
+    if (fail === 0) {
+      matched.push(p)
+      matchedVenueCounts[p.venue]++
+    }
+    if ((fail & ~F_VENUE) === 0) venueCounts[p.venue]++
+    if ((fail & ~F_YEAR) === 0) brushByVenueYear[p.venue][p.yearIdx]++
+    if ((fail & ~F_TOPIC) === 0) topicCounts[p.topicId]++
+    if ((fail & ~(F_DOCTYPE | F_NONTECH)) === 0) {
+      docTypeCounts[p.docTypeId]++
+      if (!p.is_tech) nonTechCount++
+    }
+    if ((fail & ~(F_TUT | F_VOLTYPE | F_EA)) === 0 && p.sectionId === 1) tutorialCount++
+    if ((fail & ~(F_EA | F_TUT | F_VOLTYPE)) === 0 && p.is_ea) eaCount++
+    if (tutOnly && (fail & ~F_VOLTYPE) === 0 && p.vol_type) {
+      volTypeCounts[p.vol_type] = (volTypeCounts[p.vol_type] || 0) + 1
+    }
+    if (subtagMode === 'or' ? (fail & ~F_SUBTAG) === 0 : fail === 0) {
+      for (let s = 0; s < p.subtagIds.length; s++) subtagCounts[p.subtagIds[s]]++
+    }
+    if (procMode === 'or' ? (fail & ~F_PROC) === 0 : fail === 0) {
+      for (let pr = 0; pr < p.procIds.length; pr++) procCounts[p.procIds[pr]]++
+    }
+    if ((fail & ~F_AFF) === 0) normAffCounts[p.normAffId]++
+  }
+
+  return {
+    parsedQuery: pq,
+    rows: matched,
+    facets: {
+      venueCounts,
+      matchedVenueCounts,
+      topicCounts,
+      docTypeCounts,
+      subtagCounts,
+      procCounts,
+      normAffCounts,
+      volTypeCounts,
+      nonTechCount,
+      tutorialCount,
+      eaCount,
+      brushByVenueYear,
+    },
+  }
+}
+
+export function sortPapers(rows, sortBy, sortDir, parsedQuery = null, scope = 'all') {
+  if (sortBy === 'relevance') {
+    if (!parsedQuery || parsedQuery.empty || !parsedQuery.valid) return rows
+    const scored = new Array(rows.length)
+    for (let i = 0; i < rows.length; i++) {
+      scored[i] = { p: rows[i], s: scorePaperRelevance(rows[i], parsedQuery, scope) }
+    }
+    scored.sort((a, b) => b.s - a.s || b.p.year - a.p.year || a.p.id - b.p.id)
+    return scored.map((x) => x.p)
+  }
+  if (sortBy === 'year' && sortDir === 'desc') return rows
+  const dir = sortDir === 'asc' ? 1 : -1
+  const copy = rows.slice()
+  copy.sort((a, b) => {
+    let cmp = 0
+    if (sortBy === 'year') cmp = a.year - b.year
+    else if (sortBy === 'venue') cmp = a.venueId - b.venueId
+    else if (sortBy === 'title') {
+      const ta = a._titleSort || a._title
+      const tb = b._titleSort || b._title
+      cmp = ta < tb ? -1 : ta > tb ? 1 : 0
+    }
+    else if (sortBy === 'authors') {
+      const aa = a._authors || '\uffff'
+      const ba = b._authors || '\uffff'
+      cmp = aa < ba ? -1 : aa > ba ? 1 : 0
+    } else if (sortBy === 'aff') {
+      const fa = a._normAff || '\uffff'
+      const fb = b._normAff || '\uffff'
+      cmp = fa < fb ? -1 : fa > fb ? 1 : 0
+    } else if (sortBy === 'topic') cmp = a.topicId - b.topicId
+    else if (sortBy === 'pages') cmp = a.pageCount - b.pageCount
+    if (cmp !== 0) return cmp * dir
+    return a.id - b.id
+  })
+  return copy
+}
+
+function countMatchesFast(allRows, filters, userStore, parsedQuery) {
+  const pq = parsedQuery || parseQuery(filters.query, filters.isRegex)
+  const scope = filters.scope || 'all'
+  const tab = filters.tab || 'explore'
+  const yMin = filters.yearRange ? filters.yearRange[0] : 2000
+  const yMax = filters.yearRange ? filters.yearRange[1] : 2026
+  const yearFiltered = yMin > 2000 || yMax < 2026
+  const venueSet = buildSet(filters.venues)
+  const docTypeSet = buildSet(filters.docTypes)
+  const volTypeSet = buildSet(filters.volTypes)
+  const topicSet = buildSet(filters.topics)
+  const subtagSet = buildSet(filters.subtags)
+  const procSet = buildSet(filters.procs)
+  const affSet = buildSet(filters.normAffs)
+  const authorTarget = filters.author || null
+  const hideNonTech = Boolean(filters.hideNonTech)
+  const tutOnly = Boolean(filters.tutorialOnly)
+  const eaOnly = Boolean(filters.eaOnly)
+  const savedTab = tab === 'saved'
+  const savedFilter = filters.savedFilter || 'all'
+  const subtagMode = filters.subtagMode || 'or'
+  const procMode = filters.procMode || 'or'
+
+  let n = 0
+  for (let i = 0; i < allRows.length; i++) {
+    const p = allRows[i]
+    if (savedTab && !matchSavedFilter(p, savedFilter, userStore)) continue
+    if (hideNonTech && !p.is_tech) continue
+    if (tutOnly && p.sectionId !== 1) continue
+    if (eaOnly && !p.is_ea) continue
+    if (venueSet && !venueSet[p.venue]) continue
+    if (yearFiltered && (p.year < yMin || p.year > yMax)) continue
+    if (authorTarget && p.authorList.indexOf(authorTarget) === -1) continue
+    if (docTypeSet && !docTypeSet[p.doc_type]) continue
+    if (volTypeSet && tutOnly && !volTypeSet[p.vol_type]) continue
+    if (topicSet && !topicSet[p.topic]) continue
+    if (affSet && !affSet[p.norm_aff]) continue
+    if (subtagSet && !matchTagList(p.subtags, filters.subtags, subtagSet, subtagMode)) continue
+    if (procSet && !matchTagList(p.process, filters.procs, procSet, procMode)) continue
+    if (!matchPaperQuery(p, pq, scope)) continue
+    n++
+  }
+  return n
+}
+
+function stripInlineFieldPrefix(query, re) {
+  return String(query || '')
+    .replace(re, ' ')
+    .replace(/\(\s*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Compute only actionable 1-click zero-result relaxations that genuinely recover > 0 papers.
+ */
+export function computeZeroResultRecoveries(allRows, filters, userStore, parsedQuery) {
+  const candidates = []
+  const tryCand = (id, label, patch, customPq) => {
+    const nextF = { ...filters, ...patch }
+    const pq = customPq !== undefined
+      ? customPq
+      : patch.query !== undefined
+      ? parseQuery(patch.query, nextF.isRegex)
+      : parsedQuery
+    const count = countMatchesFast(allRows, nextF, userStore, pq)
+    if (count > 0) candidates.push({ id, label, count, patch })
+  }
+
+  if (filters.hideNonTech) {
+    tryCand('show-nontech', '显示社论与勘误', { hideNonTech: false })
+  }
+  if (filters.yearRange[0] > 2000 || filters.yearRange[1] < 2026) {
+    tryCand('all-years', '放宽年份至 2000–2026', { yearRange: [2000, 2026] })
+  }
+  if (filters.venues.length > 0) {
+    tryCand('all-venues', '切换为全部刊物', { venues: [] })
+  }
+  if (filters.tutorialOnly) {
+    tryCand('clear-tut', '取消「会议短课」限制', { tutorialOnly: false, volTypes: [] })
+  }
+  if (filters.eaOnly) {
+    tryCand('clear-ea', '取消「Early Access」限制', { eaOnly: false })
+  }
+  if (filters.volTypes.length > 0 && filters.tutorialOnly) {
+    tryCand('all-voltypes', '显示全部短课子类型', { volTypes: [] })
+  }
+  if (filters.query.trim() && filters.scope !== 'all') {
+    tryCand('scope-all', '搜索范围改为全部字段', { scope: 'all' })
+  }
+  if (filters.subtags.length >= 2 && filters.subtagMode === 'and') {
+    tryCand('subtag-or', '细分方向改为「任一」匹配', { subtagMode: 'or' })
+  }
+  if (filters.procs.length >= 2 && filters.procMode === 'and') {
+    tryCand('proc-or', '工艺节点改为「任一」匹配', { procMode: 'or' })
+  }
+  if (filters.docTypes.length > 0) {
+    tryCand('clear-doctypes', '清除文献类型限制', { docTypes: [] })
+  }
+  if (filters.topics.length > 0) {
+    tryCand('clear-topics', '清除主题分类限制', { topics: [] })
+  }
+  if (filters.subtags.length > 0) {
+    tryCand('clear-subtags', '清除细分方向限制', { subtags: [] })
+  }
+  if (filters.procs.length > 0) {
+    tryCand('clear-procs', '清除工艺节点限制', { procs: [] })
+  }
+  if (filters.normAffs.length > 0) {
+    tryCand('clear-affs', '清除单位筛选', { normAffs: [] })
+  }
+  if (filters.author) {
+    tryCand('clear-author', '清除作者筛选', { author: null })
+  }
+  if (!filters.isRegex && filters.query.trim()) {
+    const q = filters.query.trim()
+    if (/(?:^|\s)-?(?:venue|v):[^\s()]+/i.test(q)) {
+      const stripped = stripInlineFieldPrefix(q, /(?:^|\s)-?(?:venue|v):(?:"[^"]*"|“[^”]*”|[^\s()]+)/gi)
+      if (stripped && stripped !== q) {
+        tryCand('strip-q-venue', '移除搜索词中的刊物限制', { query: stripped })
+      }
+    }
+    if (/(?:^|\s)-?(?:year|y):[^\s()]+/i.test(q)) {
+      const stripped = stripInlineFieldPrefix(q, /(?:^|\s)-?(?:year|y):[^\s()]+/gi)
+      if (stripped && stripped !== q) {
+        tryCand('strip-q-year', '移除搜索词中的年份限制', { query: stripped })
+      }
+    }
+    if (/(?:^|\s)-?(?:proc|process|node):[^\s()]+/i.test(q)) {
+      const stripped = stripInlineFieldPrefix(q, /(?:^|\s)-?(?:proc|process|node):(?:"[^"]*"|“[^”]*”|[^\s()]+)/gi)
+      if (stripped && stripped !== q) {
+        tryCand('strip-q-proc', '移除搜索词中的工艺限制', { query: stripped })
+      }
+    }
+    if (/(?:^|\s)-?(?:aff|org|inst):[^\s()]+/i.test(q)) {
+      const stripped = stripInlineFieldPrefix(q, /(?:^|\s)-?(?:aff|org|inst):(?:"[^"]*"|“[^”]*”|[^\s()]+)/gi)
+      if (stripped && stripped !== q) {
+        tryCand('strip-q-aff', '移除搜索词中的单位限制', { query: stripped })
+      }
+    }
+  }
+  if (filters.tab === 'saved' && filters.savedFilter !== 'all') {
+    tryCand('saved-all', '查看全部收藏条目', { savedFilter: 'all' })
+  }
+  if (filters.query.trim()) {
+    tryCand('clear-query', '清空搜索词', { query: '' })
+  }
+
+  return candidates.slice(0, 6)
+}
+
+export function computeAnalytics(rows, db) {
+  const years = Array.from({ length: 27 }, (_, i) => 2000 + i)
+  const byVenue = { ISSCC: 0, CICC: 0, JSSC: 0 }
+  const byVenueYear = {
+    ISSCC: new Array(27).fill(0),
+    CICC: new Array(27).fill(0),
+    JSSC: new Array(27).fill(0),
+  }
+  const totalByYear = new Array(27).fill(0)
+  let recent3Count = 0
+  let tutorialCount = 0
+  let eaCount = 0
+
+  const topicBuckets = db.topics.map((tName, ti) => ({
+    id: ti,
+    name: tName,
+    short: (TOPIC_META[tName] && TOPIC_META[tName].short) || tName,
+    total: 0,
+    isscc: 0,
+    cicc: 0,
+    jssc: 0,
+    byYear: new Array(27).fill(0),
+  }))
+
+  const nAffs = db.normAffs.length
+  const affTot = new Int32Array(nAffs)
+  const affI = new Int32Array(nAffs)
+  const affC = new Int32Array(nAffs)
+  const affJ = new Int32Array(nAffs)
+
+  const nSub = db.subtags.length
+  const subTot = new Int32Array(nSub)
+  const subI = new Int32Array(nSub)
+  const subC = new Int32Array(nSub)
+  const subJ = new Int32Array(nSub)
+
+  const nProc = db.procs.length
+  const prTot = new Int32Array(nProc)
+  const prI = new Int32Array(nProc)
+  const prC = new Int32Array(nProc)
+  const prJ = new Int32Array(nProc)
+
+  const authorMap = new Map()
+
+  for (let i = 0; i < rows.length; i++) {
+    const p = rows[i]
+    const vId = p.venueId
+    const yIdx = p.yearIdx
+    totalByYear[yIdx]++
+    if (p.year >= 2024) recent3Count++
+    if (p.sectionId === 1) tutorialCount++
+    if (p.is_ea) eaCount++
+
+    if (vId === 0) { byVenue.ISSCC++; byVenueYear.ISSCC[yIdx]++ }
+    else if (vId === 1) { byVenue.CICC++; byVenueYear.CICC[yIdx]++ }
+    else { byVenue.JSSC++; byVenueYear.JSSC[yIdx]++ }
+
+    const tb = topicBuckets[p.topicId]
+    tb.total++
+    tb.byYear[yIdx]++
+    if (vId === 0) tb.isscc++
+    else if (vId === 1) tb.cicc++
+    else tb.jssc++
+
+    const naId = p.normAffId
+    affTot[naId]++
+    if (vId === 0) affI[naId]++
+    else if (vId === 1) affC[naId]++
+    else affJ[naId]++
+
+    for (let s = 0; s < p.subtagIds.length; s++) {
+      const sid = p.subtagIds[s]
+      subTot[sid]++
+      if (vId === 0) subI[sid]++
+      else if (vId === 1) subC[sid]++
+      else subJ[sid]++
+    }
+
+    for (let pr = 0; pr < p.procIds.length; pr++) {
+      const pid = p.procIds[pr]
+      prTot[pid]++
+      if (vId === 0) prI[pid]++
+      else if (vId === 1) prC[pid]++
+      else prJ[pid]++
+    }
+
+    if (p.is_tech) {
+      for (let ai = 0; ai < p.authorList.length; ai++) {
+        const name = p.authorList[ai]
+        if (EXCLUDED_AUTHORS[name]) continue
+        let rec = authorMap.get(name)
+        if (!rec) { rec = [0, 0, 0, 0]; authorMap.set(name, rec) }
+        rec[0]++
+        rec[vId + 1]++
+      }
+    }
+  }
+
+  const affItems = []
+  for (let a = 0; a < nAffs; a++) {
+    const tot = affTot[a]
+    if (tot === 0) continue
+    const aname = db.normAffs[a]
+    if (EXCLUDED_NORMAFFS[aname]) continue
+    affItems.push({ name: aname, total: tot, isscc: affI[a], cicc: affC[a], jssc: affJ[a] })
+  }
+  affItems.sort((x, y) => y.total - x.total || (x.name < y.name ? -1 : 1))
+
+  const authorItems = []
+  authorMap.forEach((rec, name) => {
+    authorItems.push({ name, total: rec[0], isscc: rec[1], cicc: rec[2], jssc: rec[3] })
+  })
+  authorItems.sort((x, y) => y.total - x.total || (x.name < y.name ? -1 : 1))
+
+  const topSubtags = []
+  for (let sb = 0; sb < nSub; sb++) {
+    if (subTot[sb] > 0) {
+      topSubtags.push({ name: db.subtags[sb], total: subTot[sb], isscc: subI[sb], cicc: subC[sb], jssc: subJ[sb] })
+    }
+  }
+  topSubtags.sort((x, y) => y.total - x.total || (x.name < y.name ? -1 : 1))
+
+  const topProcs = []
+  for (let pb = 0; pb < nProc; pb++) {
+    if (prTot[pb] > 0) {
+      topProcs.push({ name: db.procs[pb], total: prTot[pb], isscc: prI[pb], cicc: prC[pb], jssc: prJ[pb] })
+    }
+  }
+  topProcs.sort((x, y) => y.total - x.total || (x.name < y.name ? -1 : 1))
+
+  // Sort canonical 14 topics in descending volume (keeping all 14 rows for heatmap stability)
+  const orderIdx = Object.fromEntries(TOPIC_DISPLAY_ORDER.map((n, i) => [n, i]))
+  const topicsSorted = topicBuckets.slice().sort(
+    (x, y) => y.total - x.total || (orderIdx[x.name] ?? 99) - (orderIdx[y.name] ?? 99)
+  )
+
+  return {
+    total: rows.length,
+    years,
+    byVenue,
+    byVenueYear,
+    totalByYear,
+    recent3Count,
+    tutorialCount,
+    eaCount,
+    topics: topicsSorted,
+    topNormAffs: affItems.slice(0, 40),
+    topAuthors: authorItems.slice(0, 40),
+    topSubtags,
+    topProcs,
+  }
+}
+
+/* ---------- Exports: CSV / BibTeX / IEEE / JSON ---------- */
+
+export function csvCell(value) {
+  if (value === null || value === undefined) return ''
+  let s = String(value)
+  // Neutralize CSV formula injection (=, +, -, @, tab, CR)
+  if (/^[\t\r ]*[=+\-@]/.test(s) || s.charCodeAt(0) === 9 || s.charCodeAt(0) === 13) {
+    s = "'" + s
+  }
+  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`
+  return s
+}
+
+export function toCSV(papers, userStore) {
+  const headers = [
+    '刊物', '年份', '分区', '卷/类型', '文献类型', 'Early Access',
+    '页码', '论文标题', '作者', '规范机构', '原始第一作者机构',
+    '主题分类', 'IC细分标签', '工艺节点', 'DOI', 'DOI链接',
+    '阅读状态', '收藏', '个人笔记',
+  ]
+  const lines = [headers.map(csvCell).join(',')]
+  for (let i = 0; i < papers.length; i++) {
+    const p = papers[i]
+    const doi = p.doi
+    const st = (userStore && userStore.status && userStore.status[doi]) || 'unread'
+    const starred = Boolean(userStore && userStore.bookmarks && userStore.bookmarks[doi])
+    const note = (userStore && userStore.notes && userStore.notes[doi]) || ''
+    lines.push([
+      p.venue,
+      p.year,
+      p.section === 'tutorial' ? 'Tutorial' : '年度主卷',
+      p.vol_type || '',
+      p.doc_type,
+      p.is_ea ? 'Yes' : 'No',
+      p.pages,
+      p.title,
+      p.authors,
+      p.norm_aff,
+      p.aff_display || decodeEntities(p.aff),
+      p.topic,
+      (p.subtags || []).join('; '),
+      (p.process || []).join('; '),
+      doi,
+      p.doiUrl || `https://doi.org/${doi}`,
+      STATUS_LABELS[st] || '未读',
+      starred ? 'Yes' : 'No',
+      note,
+    ].map(csvCell).join(','))
+  }
+  return '\uFEFF' + lines.join('\r\n')
+}
+
+const BIB_ESC_MAP = {
+  '\\': '\\textbackslash{}',
+  '{': '\\{',
+  '}': '\\}',
+  '&': '\\&',
+  '%': '\\%',
+  '$': '\\$',
+  '#': '\\#',
+  '_': '\\_',
+  '^': '\\textasciicircum{}',
+  '~': '\\textasciitilde{}',
+}
+
+/**
+ * Single-pass BibTeX escaper — guaranteed 0 double-escaped `\textbackslash\{\}`.
+ */
+export function escapeBibTeX(value) {
+  const s = decodeEntities(value === null || value === undefined ? '' : String(value))
+  return s.replace(/[\\{}&%$#_^~]/g, (ch) => BIB_ESC_MAP[ch])
+}
+
+export function makeBibKey(paper, usedKeys) {
+  const first = (paper.authorList && paper.authorList[0]) || ''
+  const parts = first.trim().split(/[\s,]+/).filter(Boolean)
+  let last = parts.length > 0 ? parts[parts.length - 1] : 'ieee'
+  last = last.toLowerCase().replace(/[^a-z0-9]/g, '') || 'ieee'
+  let suffix = ''
+  if (paper.doi) {
+    const idx = paper.doi.lastIndexOf('.')
+    suffix = (idx >= 0 ? paper.doi.slice(idx + 1) : paper.doi).replace(/[^a-zA-Z0-9]/g, '').slice(-8)
+  }
+  const base = `${last}${paper.year}${(paper.venue || '').toLowerCase()}${suffix ? '_' + suffix : ''}`
+  if (!usedKeys) return base
+  let key = base
+  let n = 2
+  while (usedKeys[key]) { key = `${base}_${n}`; n++ }
+  usedKeys[key] = true
+  return key
+}
+
+function cleanBibPages(pg) {
+  if (!pg) return ''
+  const m = String(pg).match(/(\d+\s*[-–—]\s*\d+)/)
+  if (m) return m[1].replace(/\s*[-–—]\s*/, '--')
+  return String(pg).trim()
+}
+
+export function paperToBibTeX(paper, usedKeys) {
+  const isJournal = paper.venue === 'JSSC'
+  const entryType = isJournal ? 'article' : 'inproceedings'
+  const key = makeBibKey(paper, usedKeys)
+  const authorStr = paper.authorList.length
+    ? paper.authorList.map(escapeBibTeX).join(' and ')
+    : ''
+  const fields = []
+  if (authorStr) fields.push(`  author    = {${authorStr}}`)
+  fields.push(`  title     = {{${escapeBibTeX(paper.title)}}}`)
+  if (isJournal) {
+    fields.push('  journal   = {IEEE Journal of Solid-State Circuits}')
+  } else if (paper.venue === 'ISSCC') {
+    fields.push('  booktitle = {IEEE International Solid-State Circuits Conference (ISSCC)}')
+  } else {
+    fields.push('  booktitle = {IEEE Custom Integrated Circuits Conference (CICC)}')
+  }
+  fields.push(`  year      = {${paper.year}}`)
+  const bp = cleanBibPages(paper.pages)
+  if (bp) fields.push(`  pages     = {${escapeBibTeX(bp)}}`)
+  if (paper.doi) {
+    fields.push(`  doi       = {${paper.doi}}`)
+    fields.push(`  url       = {https://doi.org/${paper.doi}}`)
+  }
+  const notes = []
+  if (paper.section === 'tutorial') notes.push(paper.vol_type || 'Tutorial / Short Course')
+  if (paper.is_ea) notes.push('Early Access')
+  if (notes.length) fields.push(`  note      = {${escapeBibTeX(notes.join('; '))}}`)
+  const kw = [...(paper.subtags || []), ...(paper.process || [])]
+  if (kw.length) fields.push(`  keywords  = {${kw.map(escapeBibTeX).join(', ')}}`)
+  return `@${entryType}{${key},\n${fields.join(',\n')}\n}`
+}
+
+export function toBibTeX(papers) {
+  const used = Object.create(null)
+  const blocks = papers.map((p) => paperToBibTeX(p, used))
+  return blocks.join('\n\n') + (blocks.length ? '\n' : '')
+}
+
+function formatIEEEAuthors(list) {
+  if (!list || list.length === 0) return ''
+  if (list.length === 1) return list[0]
+  if (list.length === 2) return `${list[0]} and ${list[1]}`
+  if (list.length <= 6) return `${list.slice(0, -1).join(', ')}, and ${list[list.length - 1]}`
+  return `${list[0]} et al.`
+}
+
+export function toIEEECitation(paper) {
+  const parts = []
+  const au = formatIEEEAuthors(paper.authorList)
+  if (au) parts.push(`${au},`)
+  parts.push(`"${paper.title},"`)
+  if (paper.venue === 'JSSC') parts.push('IEEE J. Solid-State Circuits,')
+  else if (paper.venue === 'ISSCC') parts.push('in IEEE Int. Solid-State Circuits Conf. (ISSCC) Dig. Tech. Papers,')
+  else parts.push('in Proc. IEEE Custom Integr. Circuits Conf. (CICC),')
+  parts.push(`${paper.year}${paper.pages ? ',' : ''}`)
+  if (paper.pages) {
+    const pg = String(paper.pages).trim()
+    const m = pg.match(/(\d+)\s*[-–—]\s*(\d+)/)
+    const range = m ? `pp. ${m[1]}\u2013${m[2]}` : `p. ${pg}`
+    parts.push(paper.is_ea ? `${range} (Early Access),` : `${range},`)
+  }
+  if (paper.doi) parts.push(`doi: ${paper.doi}.`)
+  return parts.join(' ').replace(/,\s*\./g, '.').replace(/\s+/g, ' ').trim()
+}
+
+export function toJSON(papers, userStore) {
+  const items = papers.map((p) => {
+    const entry = {
+      venue: p.venue,
+      year: p.year,
+      section: p.section,
+      vol_type: p.vol_type,
+      doc_type: p.doc_type,
+      is_ea: p.is_ea,
+      pages: p.pages,
+      title: p.title,
+      authors: p.authorList,
+      norm_aff: p.norm_aff,
+      aff: p.aff_display || decodeEntities(p.aff),
+      topic: p.topic,
+      subtags: p.subtags,
+      process: p.process,
+      doi: p.doi,
+      doiUrl: p.doiUrl,
+    }
+    if (userStore) {
+      const bm = Boolean(userStore.bookmarks && userStore.bookmarks[p.doi])
+      const st = (userStore.status && userStore.status[p.doi]) || 'unread'
+      const note = (userStore.notes && userStore.notes[p.doi]) || ''
+      if (bm || st !== 'unread' || note) entry.user = { bookmarked: bm, status: st, note }
+    }
+    return entry
+  })
+  return JSON.stringify({
+    schemaVersion: '2.0',
+    exportedAt: new Date().toISOString(),
+    count: items.length,
+    papers: items,
+  }, null, 2)
+}
+
+/* ---------- DOI-keyed User Store (localStorage + JSON Backup/Restore) ---------- */
+
+export function createEmptyUserStore() {
+  return {
+    version: 1,
+    density: 'comfort',
+    stripExpanded: true,
+    bookmarks: {},
+    status: {},
+    notes: {},
+  }
+}
+
+export function loadUserStore() {
+  const base = createEmptyUserStore()
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY)
+    if (!raw) return base
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object') return base
+    if (parsed.density === 'compact' || parsed.density === 'comfort') base.density = parsed.density
+    if (typeof parsed.stripExpanded === 'boolean') base.stripExpanded = parsed.stripExpanded
+    if (parsed.bookmarks && typeof parsed.bookmarks === 'object') {
+      for (const [k, v] of Object.entries(parsed.bookmarks)) {
+        if (v) base.bookmarks[k] = true
+      }
+    }
+    if (parsed.status && typeof parsed.status === 'object') {
+      for (const [k, v] of Object.entries(parsed.status)) {
+        if (v === 'want' || v === 'reading' || v === 'done') base.status[k] = v
+      }
+    }
+    if (parsed.notes && typeof parsed.notes === 'object') {
+      for (const [k, v] of Object.entries(parsed.notes)) {
+        if (typeof v === 'string' && v.length > 0) base.notes[k] = v
+      }
+    }
+  } catch {
+    // Restricted storage environment
+  }
+  return base
+}
+
+export function saveUserStore(store) {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      version: 1,
+      density: store.density,
+      stripExpanded: Boolean(store.stripExpanded),
+      bookmarks: store.bookmarks || {},
+      status: store.status || {},
+      notes: store.notes || {},
+    }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function exportUserBackup(store) {
+  return JSON.stringify({
+    type: 'ieee_ssc_explorer_backup',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    preferences: {
+      density: store.density,
+      stripExpanded: Boolean(store.stripExpanded),
+    },
+    bookmarks: { ...(store.bookmarks || {}) },
+    status: { ...(store.status || {}) },
+    notes: { ...(store.notes || {}) },
+  }, null, 2)
+}
+
+export function parseUserBackup(jsonText) {
+  const obj = JSON.parse(String(jsonText))
+  if (!obj || typeof obj !== 'object') throw new Error('备份文件格式无效')
+  const bookmarks = {}
+  const status = {}
+  const notes = {}
+  let cBm = 0, cSt = 0, cNt = 0
+  if (obj.bookmarks && typeof obj.bookmarks === 'object') {
+    for (const [k, v] of Object.entries(obj.bookmarks)) {
+      if (v && typeof k === 'string') { bookmarks[k] = true; cBm++ }
+    }
+  }
+  if (obj.status && typeof obj.status === 'object') {
+    for (const [k, v] of Object.entries(obj.status)) {
+      if (v === 'want' || v === 'reading' || v === 'done') { status[k] = v; cSt++ }
+    }
+  }
+  if (obj.notes && typeof obj.notes === 'object') {
+    for (const [k, v] of Object.entries(obj.notes)) {
+      if (typeof v === 'string' && v.trim()) { notes[k] = v; cNt++ }
+    }
+  }
+  return { bookmarks, status, notes, counts: { bookmarks: cBm, status: cSt, notes: cNt } }
+}
+
+export function getSavedStats(store) {
+  const all = new Set()
+  let starred = 0, want = 0, reading = 0, done = 0, noted = 0
+  for (const [k, v] of Object.entries(store?.bookmarks || {})) {
+    if (v) { all.add(k); starred++ }
+  }
+  for (const [k, v] of Object.entries(store?.status || {})) {
+    if (v === 'want') { all.add(k); want++ }
+    else if (v === 'reading') { all.add(k); reading++ }
+    else if (v === 'done') { all.add(k); done++ }
+  }
+  for (const [k, v] of Object.entries(store?.notes || {})) {
+    if (v && v.trim()) { all.add(k); noted++ }
+  }
+  return { total: all.size, starred, want, reading, done, noted }
+}
+
+export function countActiveFilters(filters) {
+  let n = 0
+  if (filters.query && filters.query.trim()) n++
+  if (filters.venues.length > 0 && filters.venues.length < 3) n += filters.venues.length
+  if (filters.yearRange[0] > 2000 || filters.yearRange[1] < 2026) n++
+  if (!filters.hideNonTech) n++
+  if (filters.tutorialOnly) n++
+  if (filters.eaOnly) n++
+  if (filters.volTypes.length > 0) n += filters.volTypes.length
+  if (filters.docTypes.length > 0) n += filters.docTypes.length
+  if (filters.topics.length > 0) n += filters.topics.length
+  if (filters.subtags.length > 0) n += filters.subtags.length
+  if (filters.procs.length > 0) n += filters.procs.length
+  if (filters.normAffs.length > 0) n += filters.normAffs.length
+  if (filters.author) n++
+  return n
+}
+
+/* ---------- Offline Browser Utilities (file:/// safe) ---------- */
+
+export async function copyOffline(text) {
+  const value = String(text ?? '')
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(value)
+      return true
+    }
+  } catch {
+    // Fall back to execCommand below
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = value
+    ta.setAttribute('readonly', '')
+    ta.style.position = 'fixed'
+    ta.style.top = '-9999px'
+    ta.style.left = '-9999px'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(ta)
+    return ok
+  } catch {
+    return false
+  }
+}
+
+export function downloadBlob(content, filename, mime = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  setTimeout(() => URL.revokeObjectURL(url), 1500)
+}
+
+export function makeTimestampSlug() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`
+}

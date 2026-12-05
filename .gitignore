@@ -1,0 +1,29 @@
+node_modules/
+src_app/node_modules/
+src_app/dist/
+dist/
+.vite/
+workbooks/
+
+# Never commit copyrighted/source spreadsheets, PDFs, secrets or logs
+*.xlsx
+*.xls
+*.pdf
+*cookie*
+.env
+.env.*
+*.log
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# OS & EDA scratch artifacts
+.DS_Store
+Thumbs.db
+*.drc
+*.lvs
+*.pex
+*.rdb
+*.OUT
+*.SUM
+svdb/

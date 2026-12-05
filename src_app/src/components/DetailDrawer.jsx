@@ -1,0 +1,398 @@
+import React, { useEffect, useMemo, useState } from 'react'
+import { FormattedTitle, HighlightText } from '../lib/latex.jsx'
+import {
+  STATUS_OPTIONS,
+  formatDocTypeLabel,
+  formatVenueAbbr,
+  formatVolTypeLabel,
+  paperToBibTeX,
+  toIEEECitation,
+  toJSON,
+} from '../lib/paperEngine.js'
+import {
+  CopyField,
+  DrawerPopup,
+  SmartToggleSwitch,
+  copyTextToClipboard,
+} from '../vendor_dakota/index.js'
+
+/**
+ * Slide-over paper detail drawer powered by Dakota `#2321 DrawerPopup`,
+ * unmasked plaintext `#1821 CopyField`, and `#0941 SmartToggleSwitch`.
+ */
+export function DetailDrawer({
+  paper,
+  index,
+  total,
+  open,
+  onClose,
+  onPrev,
+  onNext,
+  parsedQuery,
+  userStore,
+  onToggleBookmark,
+  onSetStatus,
+  onSetNote,
+  onFilterAuthor,
+  onFilterAff,
+  onFilterTopic,
+  onFilterSubtag,
+  onFilterProc,
+  onToast,
+}) {
+  const [citeFormat, setCiteFormat] = useState('bib') // 'bib' | 'ieee' | 'json'
+  const [showRawLatex, setShowRawLatex] = useState(false)
+  const [citeCopied, setCiteCopied] = useState(false)
+
+  // Reset per-paper ephemeral toggles when switching paper
+  useEffect(() => {
+    setShowRawLatex(false)
+    setCiteCopied(false)
+  }, [paper?.id])
+
+  // Keyboard ← / → prev/next while drawer open (ignoring active textarea/input)
+  useEffect(() => {
+    if (!open || !paper) return
+    const onKey = (e) => {
+      const tag = (e.target?.tagName || '').toUpperCase()
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.key === 'ArrowLeft') { e.preventDefault(); onPrev() }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); onNext() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, paper, onPrev, onNext])
+
+  const citationText = useMemo(() => {
+    if (!paper) return ''
+    if (citeFormat === 'bib') return paperToBibTeX(paper)
+    if (citeFormat === 'ieee') return toIEEECitation(paper)
+    return toJSON([paper], userStore)
+  }, [paper, citeFormat, userStore])
+
+  const isBookmarked = Boolean(paper && userStore?.bookmarks?.[paper.doi])
+  const curStatus = (paper && userStore?.status?.[paper.doi]) || 'unread'
+  const curNote = (paper && userStore?.notes?.[paper.doi]) || ''
+
+  const handleCopyCitation = async () => {
+    const ok = await copyTextToClipboard(citationText)
+    setCiteCopied(true)
+    onToast(ok ? `已复制 ${citeFormat.toUpperCase()} 引文` : '复制失败，请手动选中')
+    setTimeout(() => setCiteCopied(false), 1800)
+  }
+
+  const headerSlot = paper ? (
+    <div className="ex-drawer-nav" style={{ width: '100%' }}>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <button
+          type="button"
+          className="ex-btn-sm"
+          disabled={index <= 0}
+          onClick={onPrev}
+          title="上一篇 (←)"
+        >
+          ← 上一篇
+        </button>
+        <button
+          type="button"
+          className="ex-btn-sm"
+          disabled={index >= total - 1}
+          onClick={onNext}
+          title="下一篇 (→)"
+        >
+          下一篇 →
+        </button>
+        <span className="ex-drawer-pos" style={{ marginLeft: 4 }}>
+          {index + 1} / {total.toLocaleString()}
+        </span>
+      </div>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <button
+          type="button"
+          className={`ex-btn-sm ${isBookmarked ? 'is-primary' : ''}`}
+          onClick={() => onToggleBookmark(paper.doi)}
+          title="收藏 / 取消收藏 (b)"
+          data-testid="drawer-bookmark-btn"
+        >
+          {isBookmarked ? '★ 已收藏' : '☆ 收藏'}
+        </button>
+        <button
+          type="button"
+          className="ex-icon-btn"
+          style={{ width: 28, height: 28 }}
+          onClick={onClose}
+          aria-label="关闭详情抽屉"
+        >
+          ✕
+        </button>
+      </div>
+    </div>
+  ) : null
+
+  const footerSlot = paper ? (
+    <div className="ex-drawer-footer" style={{ width: '100%' }}>
+      <span className="ex-mono-meta" style={{ fontSize: 11, color: '#6B7280' }}>
+        仅保存于本机浏览器
+      </span>
+      {paper.doiUrl && (
+        <a
+          className="ex-ext-link"
+          href={paper.doiUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          在 IEEE Xplore 打开原文 ↗
+        </a>
+      )}
+    </div>
+  ) : null
+
+  return (
+    <DrawerPopup
+      open={Boolean(open && paper)}
+      onClose={onClose}
+      side="right"
+      drawerWidth="min(580px, 92vw)"
+      headerSlot={headerSlot}
+      footerSlot={footerSlot}
+      ariaLabel={paper ? `论文详情：${paper.title}` : '论文详情'}
+    >
+      {paper && (
+        <div className="ex-drawer-body" data-testid="paper-detail-drawer">
+          {/* Title + academic metadata line */}
+          <div className="ex-drawer-title-block">
+            <div className="ex-drawer-meta-line">
+              <cite className="ex-venue-cite">{formatVenueAbbr(paper.venue)}</cite>
+              <span>·</span>
+              <span className="ex-mono-meta" style={{ color: '#111827', fontWeight: 500 }}>
+                {paper.year}
+              </span>
+              {paper.pagesFormatted && (
+                <>
+                  <span>·</span>
+                  <span className="ex-mono-meta">{paper.pagesFormatted}</span>
+                </>
+              )}
+              <span>·</span>
+              <span>{formatDocTypeLabel(paper.doc_type)}</span>
+              {paper.section === 'tutorial' && (
+                <>
+                  <span>·</span>
+                  <span>{formatVolTypeLabel(paper.vol_type) || '教程'}</span>
+                </>
+              )}
+              {paper.is_ea && (
+                <>
+                  <span>·</span>
+                  <span style={{ color: '#2563EB', fontWeight: 500 }}>Early Access</span>
+                </>
+              )}
+            </div>
+
+            <h2 className="ex-drawer-title" data-testid="drawer-paper-title">
+              <FormattedTitle title={paper.title} showRaw={showRawLatex} />
+            </h2>
+
+            {paper.hasRawLatex && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="ex-btn-sm"
+                  onClick={() => setShowRawLatex((v) => !v)}
+                  data-testid="toggle-raw-latex-btn"
+                >
+                  {showRawLatex ? '显示格式化公式' : '查看原始 $...$ 字符串'}
+                </button>
+                <span style={{ fontSize: 11, color: '#6B7280' }}>
+                  该标题含行内 LaTeX 源码（全库 77 篇之一）
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Unmasked Plaintext DOI Copy Field (#1821) */}
+          <div className="ex-drawer-sec">
+            <div className="ex-drawer-sec-lbl">
+              <span>DOI</span>
+            </div>
+            <CopyField
+              value={paper.doi || ''}
+              label="DOI"
+              href={paper.doiUrl || undefined}
+              masked={false}
+              unmaskedOnly={true}
+              copyLabel="复制"
+              toastLabel="已复制"
+              onCopy={(val, ok) =>
+                onToast(ok ? `已复制 DOI: ${val}` : '复制失败，请手动选中')
+              }
+            />
+          </div>
+
+          {/* Authors */}
+          <div className="ex-drawer-sec">
+            <div className="ex-drawer-sec-lbl">
+              <span>作者（{paper.authorList.length} 人）</span>
+            </div>
+            <div className="ex-tag-list">
+              {paper.authorList.length > 0 ? (
+                paper.authorList.map((au) => (
+                  <button
+                    key={au}
+                    type="button"
+                    className="ex-plain-tag"
+                    onClick={() => { onFilterAuthor(au); onClose() }}
+                  >
+                    <HighlightText text={au} parsedQuery={parsedQuery} field="authors" />
+                  </button>
+                ))
+              ) : (
+                <span style={{ fontSize: 12.5, color: '#6B7280' }}>无署名（编辑部条目）</span>
+              )}
+            </div>
+          </div>
+
+          {/* Affiliations */}
+          <div className="ex-drawer-sec">
+            <div className="ex-drawer-sec-lbl">
+              <span>第一作者单位</span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {paper.norm_aff && paper.norm_aff !== '未获取' && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 11.5, color: '#6B7280' }}>标准名称：</span>
+                  <button
+                    type="button"
+                    className="ex-plain-tag"
+                    style={{ color: '#111827', fontWeight: 500 }}
+                    onClick={() => { onFilterAff(paper.norm_aff); onClose() }}
+                  >
+                    <HighlightText text={paper.norm_aff} parsedQuery={parsedQuery} field="aff" />
+                  </button>
+                </div>
+              )}
+              <div style={{ fontSize: 12.5, color: '#4B5563', lineHeight: 1.45 }}>
+                <span style={{ fontSize: 11.5, color: '#6B7280' }}>原文记录：</span>
+                {paper.aff_display ? (
+                  <HighlightText text={paper.aff_display} parsedQuery={parsedQuery} field="aff" />
+                ) : (
+                  '—'
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Topic / Subtags / Process */}
+          <div className="ex-drawer-sec">
+            <div className="ex-drawer-sec-lbl">
+              <span>主题与方向</span>
+            </div>
+            <div className="ex-tag-list">
+              {paper.topic && (
+                <button
+                  type="button"
+                  className="ex-plain-tag"
+                  style={{ borderColor: '#D4D4D8', color: '#111827' }}
+                  onClick={() => { onFilterTopic(paper.topic); onClose() }}
+                >
+                  {paper.topic}
+                </button>
+              )}
+              {paper.subtags.map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  className="ex-plain-tag"
+                  onClick={() => { onFilterSubtag(st); onClose() }}
+                >
+                  {st}
+                </button>
+              ))}
+              {paper.process.map((pr) => (
+                <button
+                  key={pr}
+                  type="button"
+                  className="ex-plain-tag is-mono"
+                  onClick={() => { onFilterProc(pr); onClose() }}
+                >
+                  {pr}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Reading status (#0941 SmartToggleSwitch) */}
+          <div className="ex-drawer-sec">
+            <div className="ex-drawer-sec-lbl">
+              <span>阅读状态</span>
+            </div>
+            <div>
+              <SmartToggleSwitch
+                size="sm"
+                ariaLabel="阅读状态"
+                options={STATUS_OPTIONS}
+                value={curStatus}
+                onChange={(val) => onSetStatus(paper.doi, val)}
+              />
+            </div>
+          </div>
+
+          {/* Personal Note (auto-saved to localStorage) */}
+          <div className="ex-drawer-sec">
+            <div className="ex-drawer-sec-lbl">
+              <span>个人笔记</span>
+              <span style={{ fontSize: 10.5, color: '#9CA3AF' }}>自动保存在本地浏览器</span>
+            </div>
+            <textarea
+              className="ex-drawer-note"
+              value={curNote}
+              onChange={(e) => onSetNote(paper.doi, e.target.value)}
+              placeholder="记录核心拓扑、FOM、功耗、效率或复现要点…"
+              data-testid="drawer-note-textarea"
+            />
+          </div>
+
+          {/* Citation Box (BibTeX / IEEE / JSON) */}
+          <div className="ex-drawer-sec">
+            <div className="ex-drawer-sec-lbl">
+              <span>引用格式</span>
+            </div>
+            <div className="ex-cite-box">
+              <div className="ex-cite-head">
+                <div className="ex-cite-tabs" role="tablist">
+                  {[
+                    ['bib', 'BibTeX'],
+                    ['ieee', 'IEEE 引文'],
+                    ['json', 'JSON'],
+                  ].map(([id, lbl]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={citeFormat === id}
+                      className={`ex-cite-tab ${citeFormat === id ? 'is-on' : ''}`}
+                      onClick={() => { setCiteFormat(id); setCiteCopied(false) }}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="ex-btn-sm"
+                  onClick={handleCopyCitation}
+                  data-testid="drawer-copy-cite-btn"
+                >
+                  {citeCopied ? '✓ 已复制' : '复制'}
+                </button>
+              </div>
+              <pre className="ex-cite-pre" data-testid="drawer-cite-pre">
+                {citationText}
+              </pre>
+            </div>
+          </div>
+        </div>
+      )}
+    </DrawerPopup>
+  )
+}
