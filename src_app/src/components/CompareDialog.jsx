@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { ChoiceMenu } from './ChoiceMenu.jsx'
 import { csvCell, downloadBlob, makeTimestampSlug } from '../lib/paperEngine.js'
 
 const templates = {
@@ -49,9 +50,8 @@ export function CompareDialog({ papers, metrics, onChange, onClose }) {
     <dialog ref={dialog} className="ex-compare" aria-label="论文对比" onCancel={onClose}>
       <div className="ex-compare-bar">
         <strong>论文对比 · {papers.length}</strong>
-        <select className="ex-sort-select" value={template} aria-label="对比模板" onChange={e => setTemplate(e.target.value)}>
-          {Object.keys(templates).map(name => <option key={name}>{name}</option>)}
-        </select>
+        <ChoiceMenu label="对比模板" value={template} onChange={setTemplate}
+          options={Object.keys(templates).map(name => ({ value: name, label: name }))} />
         <button className="ex-btn-sm is-primary" type="button" onClick={download}>导出对比 CSV</button>
         <button className="ex-btn-sm" type="button" onClick={onClose}>关闭</button>
       </div>

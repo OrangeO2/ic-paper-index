@@ -1905,8 +1905,8 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
       docTypeCounts[p.docTypeId]++
       if (!p.is_tech && !p.isAgenda) nonTechCount++
     }
-    if ((fail & ~(F_TUT | F_VOLTYPE | F_EA)) === 0 && p.sectionId === 1) tutorialCount++
-    if ((fail & ~(F_EA | F_TUT | F_VOLTYPE)) === 0 && p.is_ea) eaCount++
+    if ((fail & ~(F_TUT | F_VOLTYPE | F_EA | F_DOCTYPE)) === 0 && p.sectionId === 1) tutorialCount++
+    if ((fail & ~(F_TUT | F_VOLTYPE | F_EA | F_DOCTYPE)) === 0 && p.is_ea) eaCount++
     if (tutOnly && (fail & ~F_VOLTYPE) === 0 && p.vol_type) {
       volTypeCounts[p.vol_type] = (volTypeCounts[p.vol_type] || 0) + 1
     }

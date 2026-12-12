@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { FormattedTitle, HighlightText } from '../lib/latex.jsx'
 import {
   STATUS_OPTIONS,
+  JOURNAL_VENUES,
   formatDocTypeLabel,
   formatVenueAbbr,
   formatVolTypeLabel,
@@ -15,6 +16,57 @@ import {
   SmartToggleSwitch,
   copyTextToClipboard,
 } from '../vendor_dakota/index.js'
+
+const paths = {
+  prev: 'm14.5 6-6 6 6 6',
+  next: 'm9.5 6 6 6-6 6',
+  close: 'M6 6l12 12M18 6 6 18',
+  bookmark: 'M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z',
+  open: 'M6 18 18 6M7 6h11v11',
+  link: 'M10 14l4-4M8 11l-3 3a4 4 0 0 0 5.7 5.7l3-3M16 13l3-3a4 4 0 0 0-5.7-5.7l-3 3',
+}
+
+function Icon({ name, filled }) {
+  return <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"
+    stroke="currentColor" fill={filled ? 'currentColor' : 'none'} strokeWidth="1.7"
+    strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>
+}
+
+function PublicationInfo({ paper, onToast }) {
+  const fields = [
+    [JOURNAL_VENUES.has(paper.venue) ? '出版日期' : '会议日期', paper.publication_date],
+    ['文档号', paper.arnumber],
+    ['出版物编号', paper.publication_number],
+    ['期编号', paper.is_number],
+    ['议程编号', paper.agendaSlot],
+  ].filter(([, value]) => value)
+  return (
+    <section className="ex-publication" aria-label={paper.isAgenda ? '议程信息' : '出版信息'} data-testid="publication-details">
+      <CopyField
+        value={paper.hasDoi ? paper.doi : paper.doiUrl}
+        label={paper.isAgenda ? '议程链接' : paper.hasDoi ? 'DOI' : paper.isIeeeDocId ? 'IEEE 链接' : '题录链接'}
+        href={paper.doiUrl || undefined}
+        compact appearance={{ shadow: false, background: '#F6F7F9' }}
+        masked={false} unmaskedOnly={true} copyLabel="复制" toastLabel="已复制"
+        onCopy={(_, ok) => onToast(ok ? (paper.hasDoi ? '已复制 DOI' : '已复制链接') : '复制失败，请手动选中')}
+      />
+      {!!fields.length && <dl className="ex-pub-details">
+        {fields.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>}
+      {paper.isAgenda && <p>按当届会议议程收录，未计入出版统计。</p>}
+      {paper.related && <p>{paper.related.note}{' '}
+        {paper.related.url && <a href={paper.related.url} target="_blank" rel="noopener noreferrer">
+          {paper.related.label} <Icon name="open" />
+        </a>}
+      </p>}
+    </section>
+  )
+}
 
 /**
  * Slide-over paper detail drawer powered by Dakota `#2321 DrawerPopup`,
@@ -88,71 +140,40 @@ export function DetailDrawer({
     setTimeout(() => setCiteCopied(false), 1800)
   }
 
-  const headerSlot = paper ? (
-    <div className="ex-drawer-nav" style={{ width: '100%' }}>
-      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-        <button
-          type="button"
-          className="ex-btn-sm"
-          disabled={index <= 0}
-          onClick={onPrev}
-          title="上一篇 (←)"
-        >
-          ← 上一篇
+  const institution = paper?.norm_aff && paper.norm_aff !== '未获取' ? paper.norm_aff.trim() : ''
+  const affiliation = paper?.aff_display?.trim() || ''
+  const showOriginal = affiliation && affiliation !== '未获取' && affiliation !== institution
+  const headerSlot = paper && (
+    <div className="ex-drawer-nav">
+      <div className="ex-paper-step">
+        <button type="button" disabled={index <= 0} onClick={onPrev} title="上一篇 (←)" aria-label="上一篇">
+          <Icon name="prev" />
         </button>
-        <button
-          type="button"
-          className="ex-btn-sm"
-          disabled={index < 0 || index >= total - 1}
-          onClick={onNext}
-          title="下一篇 (→)"
-        >
-          下一篇 →
-        </button>
-        <span className="ex-drawer-pos" style={{ marginLeft: 4 }}>
-          {index < 0 ? '列表外' : (index + 1) + ' / ' + total.toLocaleString()}
-        </span>
-      </div>
-      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-        <button
-          type="button"
-          className={`ex-btn-sm ${isBookmarked ? 'is-primary' : ''}`}
-          onClick={() => onToggleBookmark(paper.doi)}
-          title="收藏 / 取消收藏 (b)"
-          data-testid="drawer-bookmark-btn"
-        >
-          {isBookmarked ? '★ 已收藏' : '☆ 收藏'}
-        </button>
-        <button
-          type="button"
-          className="ex-icon-btn"
-          style={{ width: 28, height: 28 }}
-          onClick={onClose}
-          aria-label="关闭详情抽屉"
-        >
-          ✕
+        <button type="button" disabled={index < 0 || index >= total - 1} onClick={onNext} title="下一篇 (→)" aria-label="下一篇">
+          <Icon name="next" />
         </button>
       </div>
-    </div>
-  ) : null
-
-  const footerSlot = paper ? (
-    <div className="ex-drawer-footer" style={{ width: '100%' }}>
-      <span className="ex-mono-meta" style={{ fontSize: 11, color: '#6B7280' }}>
-        仅保存于本机浏览器
+      <span className="ex-drawer-pos">
+        {index < 0 ? '列表外' : (index + 1).toLocaleString() + ' / ' + total.toLocaleString()}
       </span>
-      {paper.ieeeUrl && (
-        <a
-          className="ex-ext-link"
-          href={paper.ieeeUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          在 IEEE Xplore 查看题录 ↗
-        </a>
-      )}
+      <button type="button" className="ex-library-toggle" aria-pressed={isBookmarked}
+        onClick={() => onToggleBookmark(paper.doi)} title="收藏 / 取消收藏 (b)" data-testid="drawer-bookmark-btn">
+        <Icon name="bookmark" filled={isBookmarked} />{isBookmarked ? '已收藏' : '收藏'}
+      </button>
+      <button type="button" onClick={onClose} aria-label="关闭详情抽屉"><Icon name="close" /></button>
     </div>
-  ) : null
+  )
+
+  const footerSlot = paper && (
+    <div className="ex-drawer-footer">
+      <button type="button" className="ex-share-paper" onClick={() => onShare(paper)} aria-label="复制本站单篇链接">
+        <Icon name="link" />复制链接
+      </button>
+      <a className="ex-ext-link" href={paper.ieeeUrl || paper.doiUrl} target="_blank" rel="noopener noreferrer">
+        {paper.isAgenda ? '查看官方议程' : paper.ieeeUrl ? '在 IEEE Xplore 查看' : '查看原始题录'} <Icon name="open" />
+      </a>
+    </div>
+  )
 
   return (
     <DrawerPopup
@@ -219,186 +240,111 @@ export function DetailDrawer({
             )}
           </div>
 
-          {/* Unmasked Plaintext DOI / IEEE Xplore Document ID Copy Field (#1821) */}
-          <div className="ex-drawer-sec">
-            <div className="ex-drawer-sec-lbl">
-              <span>{paper.isAgenda ? '会议官方议程' : paper.hasDoi ? 'DOI' : paper.isIeeeDocId ? 'IEEE Xplore 链接（未收录 DOI）' : '公开题录链接（未收录 DOI）'}</span>
+          <dl className="ex-byline">
+            <div>
+              <dt>作者{paper.authorList.length > 1 ? ' · ' + paper.authorList.length : ''}</dt>
+              <dd>
+                {paper.authorList.length ? paper.authorList.map((au, i) => (
+                  <React.Fragment key={i}>
+                    {i > 0 && <span className="ex-byline-sep"> · </span>}
+                    <button type="button" onClick={() => { onFilterAuthor(au); onClose() }}>
+                      <HighlightText text={au} parsedQuery={parsedQuery} field="authors" />
+                    </button>
+                  </React.Fragment>
+                )) : '暂无作者信息'}
+              </dd>
             </div>
-            <CopyField
-              value={paper.hasDoi ? paper.doi : paper.doiUrl}
-              label={paper.isAgenda ? '议程链接' : paper.hasDoi ? 'DOI' : paper.isIeeeDocId ? 'IEEE 链接' : '题录链接'}
-              href={paper.doiUrl || undefined}
-              masked={false}
-              unmaskedOnly={true}
-              copyLabel="复制"
-              toastLabel="已复制"
-              onCopy={(val, ok) =>
-                onToast(ok ? `已复制${paper.hasDoi ? ' DOI' : '链接'}` : '复制失败，请手动选中')
-              }
-            />
-          </div>
-
-          <div className="ex-drawer-sec" data-testid="publication-details">
-            <div className="ex-drawer-sec-lbl">{paper.isAgenda ? '议程信息' : paper.ieeeUrl ? 'IEEE Xplore 题录' : '出版信息'}</div>
-            <div className="ex-tag-list">
-              <button type="button" className="ex-btn-sm" onClick={() => onShare(paper)}>复制本站单篇链接</button>
-              <a className="ex-ext-link" href={paper.ieeeUrl || paper.doiUrl} target="_blank" rel="noopener noreferrer">
-                {paper.isAgenda ? `查看官方议程 · ${paper.agendaSlot}` : paper.ieeeUrl ? `文档号 ${paper.arnumber}` : '查看馆藏题录'}
-              </a>
-              {paper.publication_number && <span>出版物编号 {paper.publication_number}</span>}
-              {paper.is_number && <span>期编号 {paper.is_number}</span>}
-            </div>
-            {paper.publication_date && <div>出版或会议日期 {paper.publication_date}</div>}
-            {paper.isAgenda && <div>按当届会议议程收录，未计入出版统计。</div>}
-            {paper.related && (
-              <div>
-                {paper.related.note}{' '}
-                {paper.related.url && (
-                  <a className="ex-ext-link" href={paper.related.url} target="_blank" rel="noopener noreferrer">
-                    {paper.related.label}
-                  </a>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Authors */}
-          <div className="ex-drawer-sec">
-            <div className="ex-drawer-sec-lbl">
-              <span>作者（{paper.authorList.length} 人）</span>
-            </div>
-            <div className="ex-tag-list">
-              {paper.authorList.length > 0 ? (
-                paper.authorList.map((au, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    className="ex-plain-tag"
-                    onClick={() => { onFilterAuthor(au); onClose() }}
-                  >
-                    <HighlightText text={au} parsedQuery={parsedQuery} field="authors" />
-                  </button>
-                ))
-              ) : (
-                <span style={{ fontSize: 12.5, color: '#6B7280' }}>暂无作者信息</span>
-              )}
-            </div>
-          </div>
-
-          {/* Affiliations */}
-          <div className="ex-drawer-sec">
-            <div className="ex-drawer-sec-lbl">
-              <span>第一作者单位</span>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {paper.norm_aff && paper.norm_aff !== '未获取' && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 11.5, color: '#6B7280' }}>标准名称：</span>
-                  <button
-                    type="button"
-                    className="ex-plain-tag"
-                    style={{ color: '#111827', fontWeight: 500 }}
-                    onClick={() => { onFilterAff(paper.norm_aff); onClose() }}
-                  >
+            {(institution || showOriginal || !paper.candidateAff) && <div>
+              <dt>第一作者单位</dt>
+              <dd>
+                {institution && (
+                  <button type="button" onClick={() => { onFilterAff(paper.norm_aff); onClose() }}>
                     <HighlightText text={paper.norm_aff} parsedQuery={parsedQuery} field="aff" />
                   </button>
-                </div>
-              )}
-              <div style={{ fontSize: 12.5, color: '#4B5563', lineHeight: 1.45 }}>
-                <span style={{ fontSize: 11.5, color: '#6B7280' }}>{paper.isAgenda ? '议程署名' : '原文记录'} · </span>
-                {paper.aff_display ? (
-                  <HighlightText text={paper.aff_display} parsedQuery={parsedQuery} field="aff" />
-                ) : (
-                  '—'
                 )}
-              </div>
-            </div>
-          </div>
-
-          {paper.candidateAff && (
-            <div className="ex-drawer-sec" data-testid="candidate-affiliation">
-              <div className="ex-drawer-sec-lbl">候选第一作者单位（待核）</div>
-              <div>{paper.candidateAff.name}</div>
-              <div style={{ fontSize: 12.5, color: '#4B5563', lineHeight: 1.5 }}>
-                {paper.candidateAff.basis} 不计入机构排行。{' '}
-                <a className="ex-ext-link" href={paper.candidateAff.url} target="_blank" rel="noopener noreferrer">查看依据</a>
-              </div>
-            </div>
-          )}
-
-          {/* Topic / Subtags / Process */}
-          <div className="ex-drawer-sec">
-            <div className="ex-drawer-sec-lbl">
-              <span>主题与方向</span>
-            </div>
-            <div className="ex-tag-list">
-              {paper.topic && (
-                <button
-                  type="button"
-                  className="ex-plain-tag"
-                  style={{ borderColor: '#D4D4D8', color: '#111827' }}
-                  onClick={() => { onFilterTopic(paper.topic); onClose() }}
-                >
-                  {paper.topic}
-                </button>
-              )}
-              {paper.subtags.map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  className="ex-plain-tag"
-                  onClick={() => { onFilterSubtag(st); onClose() }}
-                >
-                  {st}
-                </button>
-              ))}
-              {paper.process.map((pr) => (
-                <button
-                  key={pr}
-                  type="button"
-                  className="ex-plain-tag is-mono"
-                  onClick={() => { onFilterProc(pr); onClose() }}
-                >
-                  {pr}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Reading status (#0941 SmartToggleSwitch) */}
-          <div className="ex-drawer-sec">
-            <div className="ex-drawer-sec-lbl">
-              <span>阅读状态</span>
-            </div>
+                {showOriginal && (
+                  <small>{paper.isAgenda ? '议程署名' : '原文记录'} · <HighlightText text={paper.aff_display} parsedQuery={parsedQuery} field="aff" /></small>
+                )}
+                {!institution && !showOriginal && '尚未确认'}
+              </dd>
+            </div>}
+            {paper.candidateAff && <div data-testid="candidate-affiliation">
+              <dt>第一作者单位</dt>
+              <dd>{paper.candidateAff.name} <span className="ex-plain-tag ex-pending">候选 · 待核</span>
+                <small>{paper.candidateAff.basis} 不计入机构排行。{' '}
+                  <a href={paper.candidateAff.url} target="_blank" rel="noopener noreferrer">查看依据</a>
+                </small>
+              </dd>
+            </div>}
             <div>
-              <SmartToggleSwitch
-                size="sm"
-                ariaLabel="阅读状态"
-                options={STATUS_OPTIONS}
-                value={curStatus}
-                onChange={(val) => onSetStatus(paper.doi, val)}
-              />
+              <dt>主题与方向</dt>
+              <dd>
+                <div className="ex-tag-list">
+                  {paper.topic && (
+                    <button
+                      type="button"
+                      className="ex-plain-tag"
+                      style={{ borderColor: '#D4D4D8', color: '#111827' }}
+                      onClick={() => { onFilterTopic(paper.topic); onClose() }}
+                    >
+                      {paper.topic}
+                    </button>
+                  )}
+                  {paper.subtags.map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      className="ex-plain-tag"
+                      onClick={() => { onFilterSubtag(st); onClose() }}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                  {paper.process.map((pr) => (
+                    <button
+                      key={pr}
+                      type="button"
+                      className="ex-plain-tag is-mono"
+                      onClick={() => { onFilterProc(pr); onClose() }}
+                    >
+                      {pr}
+                    </button>
+                  ))}
+                </div>
+              </dd>
+            </div>
+          </dl>
+
+          <PublicationInfo paper={paper} onToast={onToast} />
+
+          <div className="ex-reading-group">
+            <div className="ex-reading-row">
+              <span className="ex-drawer-sec-lbl">阅读状态</span>
+              <SmartToggleSwitch size="sm" ariaLabel="阅读状态" options={STATUS_OPTIONS}
+                value={curStatus} onChange={val => onSetStatus(paper.doi, val)} />
+            </div>
+            <div className="ex-reading-row">
+              <span className="ex-drawer-sec-lbl">收藏文件夹</span>
+              <form className="ex-folder-form" onSubmit={e => {
+                e.preventDefault()
+                onFolder([paper], e.currentTarget.elements.folder.value)
+              }}>
+                <input name="folder" aria-label="收藏文件夹名称" list="ex-folders" maxLength={64}
+                  defaultValue={userStore.folders[paper.doi] || ''} placeholder="新建或选择文件夹" />
+                <button className="ex-btn-sm" type="submit" aria-label="保存文件夹">保存</button>
+                {userStore.folders[paper.doi] && <button type="button" className="ex-link-btn" onClick={e => {
+                  e.currentTarget.form.elements.folder.value = ''
+                  onFolder([paper], '')
+                }}>移出</button>}
+              </form>
             </div>
           </div>
-
-          <form className="ex-folder-form" onSubmit={e => {
-            e.preventDefault()
-            onFolder([paper], e.currentTarget.elements.folder.value)
-          }}>
-            <input name="folder" aria-label="收藏文件夹名称" list="ex-folders" maxLength={64}
-              defaultValue={userStore.folders[paper.doi] || ''} placeholder="新建或选择收藏文件夹" />
-            <button className="ex-btn-sm" type="submit">保存文件夹</button>
-            {userStore.folders[paper.doi] && <button type="button" className="ex-link-btn" onClick={e => {
-              e.currentTarget.form.elements.folder.value = ''
-              onFolder([paper], '')
-            }}>移出</button>}
-          </form>
 
           {/* Personal Note (auto-saved to localStorage) */}
           <div className="ex-drawer-sec">
             <div className="ex-drawer-sec-lbl">
               <span>个人笔记</span>
-              <span style={{ fontSize: 10.5, color: '#9CA3AF' }}>自动保存在本地浏览器</span>
+              <span className="ex-note-hint">自动保存在本机</span>
             </div>
             <textarea
               className="ex-drawer-note"

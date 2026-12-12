@@ -88,6 +88,12 @@ for (const [base, ...queries] of [
   assert.ok(expected.size, base)
   for (const q of queries) assert.deepEqual(doiSet(find(q)), expected, q)
 }
+// Choosing a special collection replaces the document-type selection.
+const docView = runQueryAndFacets(papers, { ...createDefaultFilters(), docTypes: ['论文'] }, db, saved)
+for (const [key, count] of [['tutorialOnly', 'tutorialCount'], ['eaOnly', 'eaCount']]) {
+  const chosen = runQueryAndFacets(papers, { ...createDefaultFilters(), [key]: true }, db, saved)
+  assert.equal(docView.facets[count], chosen.rows.length)
+}
 assert.ok(find('2025 SAR ADC').every(p => p.year === 2025))
 assert.ok(find('锁相环').length > 1000)
 assert.ok(find('13.56 MHz tag:WPT tag:rectifier').some(p => p.doi === '10.1109/ASSCC.2016.7844172'))

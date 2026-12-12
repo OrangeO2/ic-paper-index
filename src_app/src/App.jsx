@@ -6,6 +6,8 @@ import React, {
   useState,
 } from 'react'
 import { publicLink, readRoute, routeHash } from './lib/routes.js'
+import { ChoiceMenu } from './components/ChoiceMenu.jsx'
+import { FilterBar } from './components/FilterBar.jsx'
 import { CompareDialog } from './components/CompareDialog.jsx'
 import { relatedPapers } from './lib/related.js'
 import { DetailDrawer } from './components/DetailDrawer.jsx'
@@ -15,12 +17,10 @@ import { ShortcutsModal } from './components/ShortcutsModal.jsx'
 import { VirtualPaperList } from './components/VirtualPaperList.jsx'
 import {
   JOURNAL_VENUES,
-  QUICK_PRESETS,
   SEARCH_SCOPES,
   SORT_OPTIONS,
   TOPIC_DISPLAY_ORDER,
   TOPIC_META,
-  applyPresetToggle,
   computeAnalytics,
   computeZeroResultRecoveries,
   countActiveFilters,
@@ -35,7 +35,6 @@ import {
   getSavedStats,
   hydrateDB,
   hydrateShard,
-  isPresetActive,
   loadShardScript,
   loadUserStore,
   makeTimestampSlug,
@@ -52,13 +51,11 @@ import {
 } from './lib/paperEngine.js'
 import {
   BarChartDiagram,
-  CMSFilterTabs,
   DAKOTA_COMPONENT_IDS,
   DotGridBackground,
   DownloadPicker,
   EXCLUDED_DAKOTA_IDS,
   MorphingDockNavbar,
-  MultiSelectCombobox,
   RangeNavigator,
   SmartToggleSwitch,
   StatsSection,
@@ -66,7 +63,6 @@ import {
   copyTextToClipboard,
 } from './vendor_dakota/index.js'
 
-const PRESET_NON_ALL = QUICK_PRESETS.filter((p) => p.kind !== 'reset')
 const NON_TECH_TOPIC = '编辑部/索引/更正/评论'
 const YEARS_2000_2026 = Array.from({ length: 27 }, (_, i) => 2000 + i)
 const SEARCH_PHRASES = [
@@ -218,11 +214,9 @@ export default function App() {
   const [filters, setFilters] = useState(initialRoute.filters)
   const exploreFilters = useRef(createDefaultFilters())
   const savedFilters = useRef({ ...createDefaultFilters(), tab: 'saved' })
-  const [showSearchFilters, setShowSearchFilters] = useState(false)
   const [showSearchChart, setShowSearchChart] = useState(false)
   const [comparison, setComparison] = useState(null)
   const [userStore, setUserStore] = useState(loadUserStore)
-  const [showMoreFilters, setShowMoreFilters] = useState(false)
   const [stripChartDim, setStripChartDim] = useState('topic') // 'topic' | 'aff'
   const [expandedIds, setExpandedIds] = useState(() => new Set())
   const [selectedIds, setSelectedIds] = useState(() => new Set())
@@ -230,7 +224,6 @@ export default function App() {
   const [drawerPaperId, setDrawerPaperId] = useState(initialRoute.paper)
   const [showShortcuts, setShowShortcuts] = useState(false)
   const [toastMsg, setToastMsg] = useState('')
-  const [yearDraft, setYearDraft] = useState(() => [2000, 2026])
 
   const searchInputRef = useRef(null)
   const listRef = useRef(null)
@@ -251,11 +244,6 @@ export default function App() {
   useEffect(() => {
     setSaveFailed(!saveUserStore(userStore))
   }, [userStore])
-
-  // Keep numeric year inputs synced when brush updates filters.yearRange
-  useEffect(() => {
-    setYearDraft([filters.yearRange[0], filters.yearRange[1]])
-  }, [filters.yearRange])
 
   // Auto-switch sort to `相关度` when a search query begins; restore prior sort when cleared.
   const hasQueryText = filters.query.trim().length > 0
@@ -300,7 +288,6 @@ export default function App() {
       hadQueryRef.current = !!next.filters.query
       setFilters(next.filters)
       setFocusedIndex(-1)
-      setShowSearchFilters(false)
       setShowSearchChart(false)
     }
     window.addEventListener('hashchange', onHash)
@@ -398,7 +385,7 @@ export default function App() {
   // Expose lightweight read-only diagnostic handle for QA & verification
   useEffect(() => {
     window.__EXPLORER_DIAG__ = {
-      version: '2.3.0',
+      version: '2.4.0',
       recordScope: filters.recordScope,
       agendaCount: queryResult.facets?.agendaCount || 0,
       corpusTotal: allRows.length,
@@ -451,7 +438,6 @@ export default function App() {
     hadQueryRef.current = Boolean(next.query.trim())
     setFilters({ ...next, tab, ...(nextTab === 'tutorials' ? { tutorialOnly: true, eaOnly: false } : {}) })
     setFocusedIndex(-1)
-    setShowSearchFilters(false)
     setShowSearchChart(false)
     window.scrollTo({ top: 0, behavior: 'auto' })
   }, [filters])
@@ -490,41 +476,11 @@ export default function App() {
       ...createDefaultFilters(),
       tab: prev.tab,
     }))
-    setShowSearchFilters(false)
     setShowSearchChart(false)
     setSelectedIds(new Set())
     setExpandedIds(new Set())
     setFocusedIndex(-1)
   }, [])
-
-  const toggleVenueGroup = useCallback((groupId) => {
-    if (groupId === 'CUSTOM') return
-    const def = VENUE_GROUP_DEFS.find((g) => g.id === groupId)
-    if (!def || groupId === 'ALL') {
-      setFilters((prev) => ({ ...prev, venues: [] }))
-      return
-    }
-    const picked = venueMetaList.filter((m) => def.match(m)).map((m) => m.code)
-    setFilters((prev) => ({
-      ...prev,
-      venues: picked.length === 0 || picked.length === allVenues.length ? [] : picked,
-    }))
-  }, [venueMetaList, allVenues.length])
-
-  const toggleMultiVenue = useCallback((venueCode) => {
-    setFilters((prev) => {
-      const has = prev.venues.includes(venueCode)
-      const rawNext = has
-        ? prev.venues.filter((x) => x !== venueCode)
-        : [...prev.venues, venueCode]
-      const ordered = allVenues.filter((v) => rawNext.includes(v))
-      // Selecting all venues equals no restriction ("全部")
-      return {
-        ...prev,
-        venues: ordered.length === allVenues.length ? [] : ordered,
-      }
-    })
-  }, [allVenues])
 
   const toggleTopic = useCallback((topicName) => {
     const turningOnNonTech =
@@ -544,35 +500,6 @@ export default function App() {
     })
     if (turningOnNonTech) showToast('已自动显示非技术与重复题录')
   }, [filters.topics, filters.hideNonTech, showToast])
-
-  const toggleDocType = useCallback((dt) => {
-    const nonTech = db?.meta?.nonTechnicalDocTypes || []
-    const willAdd = !filters.docTypes.includes(dt)
-    const autoShowNonTech = willAdd && nonTech.includes(dt) && filters.hideNonTech
-    const autoClearEa = willAdd && dt === 'Tutorial / Short Course' && filters.eaOnly
-    setFilters((prev) => {
-      const has = prev.docTypes.includes(dt)
-      const next = has ? prev.docTypes.filter((x) => x !== dt) : [...prev.docTypes, dt]
-      const picksNonTech = next.some((x) => nonTech.includes(x))
-      const picksTutorial = !has && dt === 'Tutorial / Short Course'
-      return {
-        ...prev,
-        docTypes: next,
-        hideNonTech: picksNonTech ? false : prev.hideNonTech,
-        eaOnly: picksTutorial && prev.eaOnly ? false : prev.eaOnly,
-      }
-    })
-    if (autoShowNonTech) showToast('已自动显示非技术与重复题录')
-    else if (autoClearEa) showToast('已自动取消 Early Access 限制')
-  }, [db, filters.docTypes, filters.hideNonTech, filters.eaOnly, showToast])
-
-  const handleTogglePreset = useCallback((presetId) => {
-    if (presetId === null || presetId === 'all') {
-      setFilters((prev) => applyPresetToggle(prev, 'all'))
-      return
-    }
-    setFilters((prev) => applyPresetToggle(prev, presetId))
-  }, [])
 
   const handleChangeYearRange = useCallback((nextRange) => {
     const a = Math.max(2000, Math.min(2026, Math.round(nextRange[0])))
@@ -871,14 +798,13 @@ export default function App() {
       if (e.key === 'Escape') {
         if (showShortcuts) { setShowShortcuts(false); return }
         if (drawerPaperId !== null) { setDrawerPaperId(null); return }
-        if (showMoreFilters) { setShowMoreFilters(false); return }
         if (inField && e.target === searchInputRef.current) {
           e.target.blur()
         }
         return
       }
 
-      if (inField || e.ctrlKey || e.metaKey || e.altKey) return
+      if (inField || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
 
       if (e.key === '/') {
         e.preventDefault()
@@ -926,7 +852,6 @@ export default function App() {
     filters.tab,
     showShortcuts,
     drawerPaperId,
-    showMoreFilters,
     sortedRows,
     focusedIndex,
     drawerPaper,
@@ -1028,16 +953,6 @@ export default function App() {
     handleBackupUser,
   ])
 
-  const activePresetIds = useMemo(
-    () => PRESET_NON_ALL.filter((p) => isPresetActive(filters, p)).map((p) => p.id),
-    [filters]
-  )
-
-  const presetItems = useMemo(
-    () => PRESET_NON_ALL.map((p) => ({ value: p.id, label: p.label })),
-    []
-  )
-
   const topicTabItems = useMemo(() => {
     if (!db || !facets) return []
     const idxMap = Object.fromEntries(db.topics.map((t, i) => [t, i]))
@@ -1136,6 +1051,11 @@ export default function App() {
   }, [analytics, stripChartDim, allVenues])
 
   // Active dismissible filter chips
+  const venueGroups = useMemo(() => VENUE_GROUP_DEFS.map(({ id, label, match }) => ({
+    value: id, label, venues: id === 'ALL' ? [] : venueMetaList.filter(match).map(m => m.code),
+  })), [venueMetaList])
+  const activeVenueGroup = venueGroups.find(group =>
+    group.venues.length === filters.venues.length && group.venues.every(v => filters.venues.includes(v)))
   const activeChips = useMemo(() => {
     const chips = []
     const q = filters.query.trim()
@@ -1157,7 +1077,10 @@ export default function App() {
       chips.push({ key: 'folder', label: '文件夹 · ' + filters.folder,
         onRemove: () => setFilters(p => ({ ...p, folder: '' })) })
     }
-    for (const v of filters.venues) {
+    if (filters.venues.length && activeVenueGroup) {
+      chips.push({ key: 'group', label: '来源 · ' + activeVenueGroup.label,
+        onRemove: () => setFilters(p => ({ ...p, venues: [] })) })
+    } else for (const v of filters.venues) {
       chips.push({
         key: `v-${v}`,
         label: `刊物: ${v}`,
@@ -1249,7 +1172,7 @@ export default function App() {
       })
     }
     return chips
-  }, [filters, parsedQuery])
+  }, [filters, parsedQuery, activeVenueGroup])
 
   // Graceful missing database screen
   if (!hasSource || !db) {
@@ -1265,41 +1188,6 @@ export default function App() {
       </div>
     )
   }
-
-  const extraFilterBadge =
-    filters.topics.length +
-    filters.subtags.length +
-    filters.procs.length +
-    filters.normAffs.length +
-    filters.docTypes.length
-
-  const activeVenueGroup = (() => {
-    if (filters.venues.length === 0) return 'ALL'
-    const selKey = filters.venues.slice().sort().join('|')
-    for (const def of VENUE_GROUP_DEFS) {
-      if (def.id === 'ALL') continue
-      const grp = venueMetaList.filter((m) => def.match(m)).map((m) => m.code).sort().join('|')
-      if (grp && grp === selKey) return def.id
-    }
-    return 'CUSTOM'
-  })()
-
-  const venueGroupOptions = [
-    ...VENUE_GROUP_DEFS.filter((def) => {
-      if (def.id === 'ALL') return true
-      return venueMetaList.some((m) => def.match(m))
-    }).map((def) => ({ value: def.id, label: def.label })),
-    ...(activeVenueGroup === 'CUSTOM'
-      ? [{ value: 'CUSTOM', label: `自选 (${filters.venues.length})` }]
-      : []),
-  ]
-
-  const confVenuesMeta = venueMetaList.filter((m) => m.group !== 'journal')
-  const jourVenuesMeta = venueMetaList.filter((m) => m.group === 'journal')
-
-  const tutorialVolItems = Object.entries(facets?.volTypeCounts || {})
-    .sort((a, b) => b[1] - a[1])
-    .map(([v, c]) => ({ value: v, label: formatVolTypeLabel(v), count: c }))
 
   return (
     <div className={`ex-app${focusedSearch ? ' is-searching' : ''}`}>
@@ -1447,11 +1335,9 @@ export default function App() {
             <ErrorBoundary label="InsightsView">
               {activeChips.length > 0 && (
                 <div className="ex-chips-bar" style={{ marginBottom: 16 }}>
-                  {filters.subtags.length > 1 && <select className="ex-sort-select" aria-label="组合方向"
-                    value={filters.subtagMode} onChange={e => setFilters(p => ({ ...p, subtagMode: e.target.value }))}>
-                    <option value="or">满足任一方向</option>
-                    <option value="and">同时满足各方向</option>
-                  </select>}
+                  {filters.subtags.length > 1 && <span className="ex-filter-key">
+                    {filters.subtagMode === 'and' ? '同时满足各方向' : '满足任一方向'}
+                  </span>}
                   {activeChips.map((ch) => (
                     <span key={ch.key} className="ex-chip">
                       <span>{ch.label}</span>
@@ -1505,11 +1391,9 @@ export default function App() {
                     value={filters.savedFilter}
                     onChange={(val) => setFilters((p) => ({ ...p, savedFilter: val }))}
                   />
-                  <select className="ex-sort-select" aria-label="收藏文件夹" value={filters.folder}
-                    onChange={e => setFilters(p => ({ ...p, folder: e.target.value }))}>
-                    <option value="">全部文件夹</option>
-                    {folderNames.map(name => <option key={name}>{name}</option>)}
-                  </select>
+                  <ChoiceMenu label="收藏文件夹" value={filters.folder}
+                    options={[{ value: '', label: '全部文件夹' }, ...folderNames.map(name => ({ value: name, label: name }))]}
+                    onChange={folder => setFilters(p => ({ ...p, folder }))} />
                   <div style={{ display: 'inline-flex', gap: 6 }}>
                     <button type="button" className="ex-btn-sm" onClick={handleBackupUser}>
                       备份 JSON
@@ -1536,9 +1420,7 @@ export default function App() {
                         value={filters.query}
                         onChange={(val) => {
                           if (!hasQueryText) {
-                            setShowSearchFilters(false)
                             setShowSearchChart(false)
-                            setShowMoreFilters(false)
                           }
                           setFocusedIndex(-1)
                           setFilters(p => ({ ...p, query: val }))
@@ -1553,32 +1435,11 @@ export default function App() {
                         background="#FFFFFF"
                         rightSlot={
                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                            <select
-                              aria-label="搜索范围"
-                              data-testid="search-scope-select"
-                              value={filters.scope}
-                              onChange={(e) => setFilters((p) => ({ ...p, scope: e.target.value }))}
-                              style={{
-                                height: 26,
-                                border: '1px solid #E5E7EB',
-                                borderRadius: 6,
-                                background: '#F7F7F8',
-                                color: '#374151',
-                                fontSize: 11.5,
-                                fontFamily: 'var(--font-sans)',
-                                padding: '0 6px',
-                                cursor: 'pointer',
-                                outline: 'none',
-                              }}
-                            >
-                              {SEARCH_SCOPES.map((sc) => (
-                                <option key={sc.value} value={sc.value}>
-                                  {sc.value === 'all'
-                                    ? (filters.tab === 'saved' ? (narrow ? '含笔记' : '题录和笔记') : (narrow ? '全部' : sc.label))
-                                    : (narrow ? sc.label.replace('仅', '') : sc.label)}
-                                </option>
-                              ))}
-                            </select>
+                            <ChoiceMenu compact label="搜索范围" testId="search-scope-select" value={filters.scope}
+                              onChange={scope => setFilters(p => ({ ...p, scope }))}
+                              options={SEARCH_SCOPES.map(sc => ({ ...sc, label: sc.value === 'all'
+                                ? (filters.tab === 'saved' ? (narrow ? '含笔记' : '题录和笔记') : (narrow ? '全部' : sc.label))
+                                : (narrow ? sc.label.replace('仅', '') : sc.label) }))} />
                             <button
                               type="button"
                               aria-label="正则表达式模式"
@@ -1653,426 +1514,29 @@ export default function App() {
                     </div>)}
                   </div>
                 )}
-                {compactTools && (
+                <FilterBar key={filters.tab} filters={filters} setFilters={setFilters}
+                  db={db} venues={venueMetaList} facets={facets} total={sortedRows.length}
+                  groups={venueGroups} activeGroup={activeVenueGroup}
+                  topicItems={topicTabItems} subtagItems={subtagComboItems} procItems={procComboItems}
+                  affItems={affComboItems} toggleTopic={toggleTopic} onYears={handleChangeYearRange}
+                  onReset={() => setFilters(p => ({
+                    ...createDefaultFilters(), tab: p.tab, query: p.query, isRegex: p.isRegex, scope: p.scope,
+                    sortBy: p.sortBy, sortDir: p.sortDir, papers: p.papers, savedFilter: p.savedFilter, folder: p.folder,
+                  }))} />
+                {compactTools && (hasQueryText || (filters.tab === 'explore' && activeFilterCount > 0)) && (
                   <div className="ex-search-tools-inline">
-                    <button className="ex-btn-sm" aria-expanded={showSearchFilters}
-                      onClick={() => setShowSearchFilters(v => !v)}>
-                      {showSearchFilters ? '收起筛选' : '刊物与筛选'}
-                    </button>
                     {filters.tab === 'explore' && <>
-                      <button className="ex-btn-sm" aria-expanded={showSearchChart}
+                      <button className="ex-link-btn" aria-expanded={showSearchChart}
                         onClick={() => setShowSearchChart(v => !v)}>{showSearchChart ? '收起趋势' : '年度趋势'}</button>
-                      {!filters.isRegex && activeFilterCount > 0 && <button className="ex-btn-sm" aria-pressed={pinned}
-                        onClick={togglePinned}>{pinned ? '已保存' : '保存检索'}</button>}
-                      {!filters.isRegex && activeFilterCount > 0 && <button className="ex-btn-sm" onClick={() => copyLink(filters)}>复制检索链接</button>}
+                      {!filters.isRegex && activeFilterCount > 0 && <>
+                        <button className="ex-link-btn" aria-pressed={pinned}
+                          onClick={togglePinned}>{pinned ? '已保存' : '保存检索'}</button>
+                        <button className="ex-link-btn" onClick={() => copyLink(filters)}>复制检索链接</button>
+                      </>}
                     </>}
                     {hasQueryText && <button className="ex-link-btn" onClick={resetAllFilters}>重置</button>}
                   </div>
                 )}
-                {(!compactTools || showSearchFilters) && <>
-                {/* Monochrome horizontal toolbar: venue group quick-select + utility toggles */}
-                <div className="ex-toolbar-row">
-                  <div className="ex-toolbar-left" data-dakota-id="0941">
-                    <SmartToggleSwitch
-                      size="sm"
-                      ariaLabel="刊物分组筛选"
-                      options={venueGroupOptions}
-                      value={activeVenueGroup}
-                      onChange={(val) => toggleVenueGroup(val)}
-                    />
-                  </div>
-
-                  <div className="ex-toolbar-right">
-                    <select
-                      className="ex-sort-select"
-                      aria-label="收录范围"
-                      data-testid="record-scope"
-                      value={filters.recordScope}
-                      onChange={(e) => {
-                        const recordScope = e.target.value
-                        setFilters((p) => ({
-                          ...p, recordScope,
-                          ...(recordScope === 'agenda' ? { tutorialOnly: false, eaOnly: false, volTypes: [] } : {}),
-                          ...(recordScope !== 'all' ? { docTypes: [] } : {}),
-                        }))
-                      }}
-                    >
-                      <option value="all">含会议议程</option>
-                      <option value="published">仅出版题录</option>
-                      <option value="agenda">仅会议议程</option>
-                    </select>
-                    <button
-                      type="button"
-                      className={`ex-toggle-btn ${filters.hideNonTech ? 'is-on' : ''}`}
-                      aria-pressed={filters.hideNonTech}
-                      data-testid="toggle-hide-nontech"
-                      onClick={() => setFilters((p) => ({ ...p, hideNonTech: !p.hideNonTech }))}
-                      title="默认隐藏社论、勘误、出版通知、讨论和已计入的重复题录"
-                    >
-                      <span>隐藏非技术与重复项</span>
-                      <span className="ex-count-mono">({facets.nonTechCount.toLocaleString()})</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`ex-toggle-btn ${filters.tutorialOnly ? 'is-accent' : ''}`}
-                      aria-pressed={filters.tutorialOnly}
-                      data-testid="toggle-tutorial-only"
-                      onClick={() =>
-                        setFilters((p) => {
-                          const nextOn = !p.tutorialOnly
-                          return {
-                            ...p,
-                            tutorialOnly: nextOn,
-                            ...(nextOn ? { eaOnly: false, recordScope: p.recordScope === 'agenda' ? 'all' : p.recordScope } : { volTypes: [] }),
-                          }
-                        })
-                      }
-                      title="仅看官方 Tutorial 与 Short Course"
-                    >
-                      <span>会议短课</span>
-                      <span className="ex-count-mono">({facets.tutorialCount.toLocaleString()})</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`ex-toggle-btn ${filters.eaOnly ? 'is-accent' : ''}`}
-                      aria-pressed={filters.eaOnly}
-                      data-testid="toggle-ea-only"
-                      onClick={() =>
-                        setFilters((p) => {
-                          const nextOn = !p.eaOnly
-                          return {
-                            ...p,
-                            eaOnly: nextOn,
-                            ...(nextOn ? { tutorialOnly: false, volTypes: [], recordScope: p.recordScope === 'agenda' ? 'all' : p.recordScope } : null),
-                          }
-                        })
-                      }
-                      title="IEEE Early Access 抢先发表"
-                    >
-                      <span>仅 Early Access</span>
-                      <span className="ex-count-mono">({facets.eaCount.toLocaleString()})</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`ex-toggle-btn ${showMoreFilters || extraFilterBadge > 0 ? 'is-on' : ''}`}
-                      aria-expanded={showMoreFilters}
-                      data-testid="toggle-more-filters"
-                      onClick={() => setShowMoreFilters((v) => !v)}
-                    >
-                      <span>{showMoreFilters ? '收起筛选' : '更多筛选'}</span>
-                      {extraFilterBadge > 0 && (
-                        <span className="ex-count-mono">· {extraFilterBadge}</span>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Compact wrappable multi-venue pill strip (grouped: Conferences | Journals) */}
-                <div className="ex-venue-matrix" data-testid="venue-pill-bar" role="group" aria-label="按刊物筛选">
-                  {confVenuesMeta.length > 0 && (
-                    <div className="ex-venue-group-row">
-                      <span className="ex-venue-group-lbl">会议</span>
-                      <div className="ex-venue-pills">
-                        {confVenuesMeta.map((m) => {
-                          const active = filters.venues.includes(m.code)
-                          const cnt = facets?.venueCounts?.[m.code] || 0
-                          return (
-                            <button
-                              key={m.code}
-                              type="button"
-                              className={`ex-venue-pill ${active ? 'is-active' : ''}`}
-                              aria-pressed={active}
-                              data-testid={`venue-pill-${m.code}`}
-                              onClick={() => toggleMultiVenue(m.code)}
-                              title={`${m.fullName || m.code}${m.note ? ` · ${m.note}` : ''}`}
-                            >
-                              <span
-                                className="ex-venue-dot"
-                                style={{ backgroundColor: m.color || '#18181B' }}
-                              />
-                              <span>{m.label || m.code}</span>
-                              <span className="ex-count-mono">{cnt.toLocaleString()}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )}
-                  {jourVenuesMeta.length > 0 && (
-                    <div className="ex-venue-group-row">
-                      <span className="ex-venue-group-lbl">期刊</span>
-                      <div className="ex-venue-pills">
-                        {jourVenuesMeta.map((m) => {
-                          const active = filters.venues.includes(m.code)
-                          const cnt = facets?.venueCounts?.[m.code] || 0
-                          return (
-                            <button
-                              key={m.code}
-                              type="button"
-                              className={`ex-venue-pill ${active ? 'is-active' : ''}`}
-                              aria-pressed={active}
-                              data-testid={`venue-pill-${m.code}`}
-                              onClick={() => toggleMultiVenue(m.code)}
-                              title={`${m.fullName || m.code}${m.note ? ` · ${m.note}` : ''}`}
-                            >
-                              <span
-                                className="ex-venue-dot"
-                                style={{ backgroundColor: m.color || '#2563EB' }}
-                              />
-                              <span>{m.label || m.code}</span>
-                              <span className="ex-count-mono">{cnt.toLocaleString()}</span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Inline ISSCC / CICC Tutorial & Short Course sub-type filter bar */}
-                {filters.tutorialOnly && (
-                  <div className="ex-short-courses-bar" data-testid="short-courses-bar">
-                    <span className="ex-short-courses-lbl tnum">
-                      专题讲座与短课（共 {facets.tutorialCount} 条）：
-                    </span>
-                    {tutorialVolItems.length > 0 && (
-                      <CMSFilterTabs
-                        items={tutorialVolItems}
-                        multiple={true}
-                        selected={filters.volTypes}
-                        showAll={true}
-                        allLabel="全部"
-                        overflowMode="wrap"
-                        onToggle={(val) => {
-                          if (val === null) {
-                            setFilters((p) => ({ ...p, volTypes: [] }))
-                          } else {
-                            setFilters((p) => ({
-                              ...p,
-                              volTypes: p.volTypes.includes(val)
-                                ? p.volTypes.filter((x) => x !== val)
-                                : [...p.volTypes, val],
-                            }))
-                          }
-                        }}
-                        pillPaddingX={10}
-                        pillPaddingY={3}
-                      />
-                    )}
-                  </div>
-                )}
-
-                {/* Collapsible More Filters Tray: 3 × #2266 + 14 Topics #2782 + DocTypes + Years */}
-                {showMoreFilters && (
-                  <div className="ex-filter-tray" data-testid="more-filters-tray" data-dakota-id="2266">
-                    <div className="ex-combo-grid">
-                      <div className="ex-filter-field">
-                        <div className="ex-field-head">
-                          <span className="ex-field-label">
-                            细分方向 <span className="ex-count-mono">· {db.subtags.length}</span>
-                          </span>
-                          <button
-                            type="button"
-                            className="ex-mode-mini"
-                            data-testid="subtag-mode-btn"
-                            onClick={() =>
-                              setFilters((p) => ({
-                                ...p,
-                                subtagMode: p.subtagMode === 'or' ? 'and' : 'or',
-                              }))
-                            }
-                            title="任一：满足所选任意一项 / 同时：同时满足全部所选项"
-                          >
-                            {filters.subtagMode === 'or' ? '任一' : '同时'}
-                          </button>
-                        </div>
-                        <MultiSelectCombobox
-                          items={subtagComboItems}
-                          selected={filters.subtags}
-                          onChange={(next) => setFilters((p) => ({ ...p, subtags: next }))}
-                          placeholder="搜索或选择细分方向…"
-                          maxRendered={80}
-                        />
-                      </div>
-
-                      <div className="ex-filter-field">
-                        <div className="ex-field-head">
-                          <span className="ex-field-label">
-                            工艺节点 <span className="ex-count-mono">· {db.procs.length}</span>
-                          </span>
-                          <button
-                            type="button"
-                            className="ex-mode-mini"
-                            data-testid="proc-mode-btn"
-                            onClick={() =>
-                              setFilters((p) => ({
-                                ...p,
-                                procMode: p.procMode === 'or' ? 'and' : 'or',
-                              }))
-                            }
-                            title="任一：满足所选任意一项 / 同时：同时满足全部所选项"
-                          >
-                            {filters.procMode === 'or' ? '任一' : '同时'}
-                          </button>
-                        </div>
-                        <MultiSelectCombobox
-                          items={procComboItems}
-                          selected={filters.procs}
-                          onChange={(next) => setFilters((p) => ({ ...p, procs: next }))}
-                          placeholder="搜索 65nm / 28nm / BCD / GaN…"
-                          maxRendered={80}
-                        />
-                      </div>
-
-                      <div className="ex-filter-field">
-                        <div className="ex-field-head">
-                          <span className="ex-field-label">
-                            单位 / 机构 <span className="ex-count-mono">· {affComboItems.length.toLocaleString()}</span>
-                          </span>
-                        </div>
-                        <MultiSelectCombobox
-                          items={affComboItems}
-                          selected={filters.normAffs}
-                          onChange={(next) => setFilters((p) => ({ ...p, normAffs: next }))}
-                          placeholder="搜索 TU Delft / MIT / Tsinghua…"
-                          maxRendered={80}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="ex-filter-field">
-                      <div className="ex-field-head">
-                        <span className="ex-field-label">
-                          主题分类（可多选）
-                        </span>
-                        {filters.topics.length > 0 && (
-                          <button
-                            type="button"
-                            className="ex-link-btn"
-                            onClick={() => setFilters((p) => ({ ...p, topics: [] }))}
-                          >
-                            重置
-                          </button>
-                        )}
-                      </div>
-                      <CMSFilterTabs
-                        items={topicTabItems}
-                        multiple={true}
-                        selected={filters.topics}
-                        showAll={true}
-                        allLabel="全部主题"
-                        overflowMode="wrap"
-                        pillPaddingX={10}
-                        pillPaddingY={4}
-                        onToggle={(val) => {
-                          if (val === null) setFilters((p) => ({ ...p, topics: [] }))
-                          else toggleTopic(val)
-                        }}
-                      />
-                    </div>
-
-                    <div className="ex-tray-bottom">
-                      <div className="ex-filter-field" data-testid="multi-venue-field">
-                        <span className="ex-field-label">
-                          刊物多选 <span className="ex-count-mono">· 可对比两刊</span>
-                        </span>
-                        <div className="ex-doc-checks">
-                          {allVenues.map((v) => (
-                            <label key={v} className="ex-check-lbl">
-                              <input
-                                type="checkbox"
-                                data-testid={`venue-check-${v}`}
-                                checked={filters.venues.includes(v)}
-                                onChange={() => toggleMultiVenue(v)}
-                              />
-                              <span>{venueMetaByCode[v]?.label || v}</span>
-                              <span className="ex-count-mono">({(facets.venueCounts[v] || 0).toLocaleString()})</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="ex-filter-field" style={{ flex: '1 1 360px' }}>
-                        <span className="ex-field-label">文献类型</span>
-                        <div className="ex-doc-checks">
-                          {db.docTypes.map((dt, i) => (
-                            <label key={dt} className="ex-check-lbl">
-                              <input
-                                type="checkbox"
-                                checked={filters.docTypes.includes(dt)}
-                                onChange={() => toggleDocType(dt)}
-                              />
-                              <span>{formatDocTypeLabel(dt)}</span>
-                              <span className="ex-count-mono">({facets.docTypeCounts[i]})</span>
-                            </label>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="ex-filter-field">
-                        <div className="ex-field-head">
-                          <span className="ex-field-label">年份范围</span>
-                          <button
-                            type="button"
-                            className="ex-link-btn"
-                            onClick={() => setShowShortcuts(true)}
-                            style={{ fontSize: 11.5 }}
-                          >
-                            搜索语法
-                          </button>
-                        </div>
-                        <div className="ex-year-inputs">
-                          <input
-                            type="number"
-                            className="ex-year-input"
-                            min={2000}
-                            max={2026}
-                            value={yearDraft[0]}
-                            aria-label="起始年份"
-                            onChange={(e) => setYearDraft([Number(e.target.value), yearDraft[1]])}
-                            onBlur={() => handleChangeYearRange(yearDraft)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleChangeYearRange(yearDraft)
-                            }}
-                          />
-                          <span style={{ color: '#9CA3AF' }}>–</span>
-                          <input
-                            type="number"
-                            className="ex-year-input"
-                            min={2000}
-                            max={2026}
-                            value={yearDraft[1]}
-                            aria-label="结束年份"
-                            onChange={(e) => setYearDraft([yearDraft[0], Number(e.target.value)])}
-                            onBlur={() => handleChangeYearRange(yearDraft)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleChangeYearRange(yearDraft)
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Quick IC Preset Pills (#2782 CMS Filter Tabs) */}
-                <div className="ex-presets-row" data-dakota-id="2782" data-testid="ic-presets">
-                  <CMSFilterTabs
-                    items={presetItems}
-                    multiple={true}
-                    selected={activePresetIds}
-                    showAll={true}
-                    allLabel="全部"
-                    overflowMode="wrap"
-                    pillPaddingX={11}
-                    pillPaddingY={5}
-                    onToggle={(val) => handleTogglePreset(val)}
-                  />
-                </div>
-                </>}
               </section>
 
               {/* Compact Collapsible Analytics Strip (DEFAULT EXPANDED) */}
@@ -2196,11 +1660,9 @@ export default function App() {
               {/* Active Filter Dismiss Chips */}
               {activeChips.length > 0 && (
                 <div className="ex-chips-bar" data-testid="active-chips">
-                  {filters.subtags.length > 1 && <select className="ex-sort-select" aria-label="组合方向"
-                    value={filters.subtagMode} onChange={e => setFilters(p => ({ ...p, subtagMode: e.target.value }))}>
-                    <option value="or">满足任一方向</option>
-                    <option value="and">同时满足各方向</option>
-                  </select>}
+                  {filters.subtags.length > 1 && <span className="ex-filter-key">
+                    {filters.subtagMode === 'and' ? '同时满足各方向' : '满足任一方向'}
+                  </span>}
                   {activeChips.map((ch) => (
                     <span key={ch.key} className="ex-chip">
                       <span>{ch.label}</span>
@@ -2309,38 +1771,22 @@ export default function App() {
                 </div>
 
                 <div className="ex-results-right">
+                  {narrow && !activeFilterCount && filters.tab === 'explore' && !stripExpanded &&
+                    <button type="button" className="ex-btn-sm" onClick={() => setShowSearchChart(true)}>年度趋势</button>}
                   {!compactTools && activeFilterCount > 0 && !filters.isRegex && <>
                     <button className="ex-btn-sm" aria-pressed={pinned} onClick={togglePinned}>{pinned ? '已保存' : '保存检索'}</button>
                     <button className="ex-btn-sm" onClick={() => copyLink(filters)}>复制检索链接</button>
                   </>}
                   {!narrow && selectedIds.size === 0 && sortedRows.length > 0 &&
                     <span className="ex-count-mono">勾选论文可对比</span>}
-                  <select
-                    className="ex-sort-select"
-                    aria-label="排序方式"
-                    data-testid="sort-select"
-                    value={`${effectiveSortBy}:${effectiveSortDir}`}
-                    onChange={(e) => {
-                      const [sb, sd] = e.target.value.split(':')
-                      if (hasQueryText) {
-                        manualSortDuringQueryRef.current = true
-                      } else if (sb !== 'relevance') {
-                        savedNonQuerySortRef.current = { sortBy: sb, sortDir: sd }
-                      }
-                      setFilters((p) => ({ ...p, sortBy: sb, sortDir: sd }))
-                    }}
-                  >
-                    {SORT_OPTIONS.map((o) => (
-                      <option
-                        key={o.value}
-                        value={o.value}
-                        disabled={o.value === 'relevance:desc' && !hasQueryText}
-                      >
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-
+                  <ChoiceMenu label="排序方式" testId="sort-select" value={effectiveSortBy + ':' + effectiveSortDir}
+                    options={SORT_OPTIONS.map(o => ({ ...o, disabled: o.value === 'relevance:desc' && !hasQueryText }))}
+                    onChange={value => {
+                      const [sortBy, sortDir] = value.split(':')
+                      if (hasQueryText) manualSortDuringQueryRef.current = true
+                      else if (sortBy !== 'relevance') savedNonQuerySortRef.current = { sortBy, sortDir }
+                      setFilters(p => ({ ...p, sortBy, sortDir }))
+                    }} />
                   <SmartToggleSwitch
                     size="xs"
                     ariaLabel="列表行高密度"
