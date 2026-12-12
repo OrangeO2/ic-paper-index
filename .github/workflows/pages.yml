@@ -30,6 +30,12 @@ jobs:
           "$RUNNER_TEMP/browser/bin/python" scripts/check_browser.py --chrome "$(command -v google-chrome)"
       - name: Build the public site from the verified offline version
         run: node scripts/build_pages.mjs
+      - name: Test the Pages build in Chrome
+        run: |
+          python3 -m http.server 42792 --directory _site --bind 127.0.0.1 > "$RUNNER_TEMP/site.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          "$RUNNER_TEMP/browser/bin/python" scripts/check_browser.py --chrome "$(command -v google-chrome)" http://127.0.0.1:42792/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

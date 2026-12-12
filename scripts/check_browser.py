@@ -94,10 +94,16 @@ def verify(ctx):
     b.wait_for_function("__EXPLORER_DIAG__.filteredCount === 11")
     open_first(a)
     open_first(b)
-    editor(a).focus()
-    editor(b).focus()
+    assert a.url.split("paper=")[-1] == b.url.split("paper=")[-1]
+    for page in [a, b]:
+        editor(page).focus()
+        expect(editor(page)).to_have_value("Sample note A")
     editor(a).fill("Draft one")
+    expect(editor(b)).to_have_value("Sample note A")
     editor(b).fill("Draft two")
+    for page in [a, b]:
+        editor(page).blur()
+    expect(b.get_by_text("合并笔记", exact=True)).to_be_visible()
     close_detail(a)
     close_detail(b)
     a.reload(wait_until="domcontentloaded")

@@ -46,9 +46,10 @@ self.onmessage = ({ data }) => {
     clearTimeout(timer)
     timer = setTimeout(search, 0)
   } else if (data.type === 'shard') {
-    if (data.payload) {
+    const payload = data.bytes ? JSON.parse(new TextDecoder().decode(data.bytes)) : data.payload
+    if (payload) {
       const t = performance.now()
-      for (const p of hydrateShard(data.payload, context)) {
+      for (const p of hydrateShard(payload, context)) {
         rows.push(p)
         byDoi.set(p._doi, p)
       }

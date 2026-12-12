@@ -95,16 +95,18 @@ export function useLibrary() {
       failed = true
       if (!closed) setFailed(true)
     }
+    const editing = () => document.activeElement?.matches('.ex-drawer-note, .ex-cell input')
     async function refresh() {
       const db = await opening
       if (closed || failed || pending || !stale) return
       // Keep the current editor's base value until blur, so simultaneous drafts can be detected.
-      if (document.activeElement?.matches('.ex-drawer-note, .ex-cell input')) return
+      if (editing()) return
       const ticket = ++revision
       const read = db.transaction('library').objectStore('library').getAll()
       read.onerror = fail
       read.onsuccess = () => {
-        if (closed || failed || ticket !== revision) return
+        // Focus can enter an editor while the IndexedDB request is in flight.
+        if (closed || failed || ticket !== revision || editing()) return
         const next = createEmptyUserStore()
         for (const item of read.result) apply(next, item)
         stale = false

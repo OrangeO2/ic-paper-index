@@ -68,16 +68,28 @@ export function useIndex(manifest, route, filters, sortBy, sortDir, library, cha
     async function load() {
       while (!cancelled && cursor < shards.length) {
         const meta = shards[cursor++]
-        let payload
+        let payload, bytes
         try {
-          payload = await loadShardScript(meta)
+          if (meta.file?.endsWith('.json')) {
+            const response = await fetch('./' + meta.file + '?v=' + encodeURIComponent(manifest.generatedAt))
+            if (!response.ok) throw Error(meta.id)
+            bytes = await response.arrayBuffer()
+            payload = JSON.parse(new TextDecoder().decode(bytes))
+          } else {
+            payload = await loadShardScript(meta)
+          }
           if (cancelled) return
           if (payload?.venue !== meta.venue || payload?.rows?.length !== meta.count) throw Error(meta.id)
           for (const row of hydrateShard(payload, ctx, true)) refs.push(row)
         } catch {
           payload = null
+          bytes = null
         }
-        if (!cancelled) worker.postMessage({ type: 'shard', id: meta.id, payload, priority: preferred.has(meta.venue) })
+        // Transfer the original HTTP buffer instead of cloning thousands of nested arrays.
+        if (!cancelled) worker.postMessage({
+          type: 'shard', id: meta.id, priority: preferred.has(meta.venue),
+          ...(bytes ? { bytes } : { payload }),
+        }, bytes ? [bytes] : [])
       }
     }
     for (let i = 0; i < 4; i++) load()

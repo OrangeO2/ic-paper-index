@@ -66,21 +66,18 @@ export async function buildPages(write) {
       paths.add(file)
       write(file, preview(p, file))
     }
-    if (meta.id !== 'isscc') {
-      shards.push(meta)
-      write(meta.file, fs.readFileSync(meta.file))
-      continue
+    let volume = payload
+    if (meta.id === 'isscc') {
+      const latest = row => row[1] === payload.rows[0][1]
+      first = pack(payload, 'isscc_recent', payload.rows.filter(latest))
+      volume = pack(payload, meta.id, payload.rows.filter(r => !latest(r)))
+      shards.push({ id: first.id, venue: meta.venue, priority: 0, count: first.rows.length })
     }
-    const current = ctx.baseYear + payload.rows[0][1]
-    const latest = row => ctx.baseYear + row[1] === current
-    first = pack(payload, 'isscc_recent', payload.rows.filter(latest))
-    const back = pack(payload, meta.id, payload.rows.filter(r => !latest(r)))
-    const source = 'window.__PAPERS_SHARDS.isscc=' + js(back) + ';\n'
-    write(meta.file, source)
-    shards.push(
-      { id: first.id, venue: meta.venue, priority: 0, count: first.rows.length },
-      { ...meta, count: back.rows.length, bytes: Buffer.byteLength(source) },
-    )
+    // On HTTP, deliver dictionaries as data so Chrome never compiles 18 MB of metadata as JS.
+    const file = meta.file.replace(/\.js$/, '.json')
+    const source = JSON.stringify(volume)
+    write(file, source)
+    shards.push({ ...meta, file, count: volume.rows.length, bytes: Buffer.byteLength(source) })
   }
   if (paths.size !== manifest.meta.total || !first) throw Error('Incomplete index')
   const client = { ...manifest, shards, previews: true }

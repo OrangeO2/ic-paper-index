@@ -121,7 +121,8 @@ export default function Drawer(props) {
       };
       document.addEventListener("keydown", contain);
       const raf = requestAnimationFrame(() => {
-        panelRef.current?.focus?.({ preventScroll: true });
+        const panel = panelRef.current;
+        if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
       });
       return () => {
         cancelAnimationFrame(raf);
