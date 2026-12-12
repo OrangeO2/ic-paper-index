@@ -11,6 +11,10 @@ const SHORTCUTS = [
 ]
 
 const SYNTAX_ROWS = [
+  ['ISSCC 2025', '在全部字段中识别来源与年份。引号可保留普通词检索'],
+  ['10-bit SAR ADC', '支持 10b、10-b、10 bit、10bit 和 SAR-ADC 等写法'],
+  ['中文与简称', '试试无线供电、锁相环、上海交大或 aff:SJTU'],
+  ['DOI / IEEE', '可粘贴 DOI、doi.org 网址或 IEEE Xplore 文档链接'],
   ['AND / 空格', '同时满足多项（大写 AND）'],
   ['OR / |', '满足任意一项（大写 OR）'],
   ['-词 / NOT', '排除词、短语或括号分组'],
@@ -26,6 +30,9 @@ const SYNTAX_ROWS = [
 ]
 
 const EXAMPLE_QUERIES = [
+  { label: 'ISSCC 2025 SAR ADC', query: 'ISSCC 2025 SAR ADC' },
+  { label: '13.56 MHz 整流器', query: '13.56 MHz 整流器' },
+  { label: '上海交通大学 LDO', query: '上海交通大学 LDO' },
   { label: '(buck OR boost) 28nm', query: '(buck OR boost) 28nm' },
   { label: 'delta-sigma', query: 'delta-sigma' },
   { label: 'author:Makinwa year:2020-2026', query: 'author:Makinwa year:2020-2026' },

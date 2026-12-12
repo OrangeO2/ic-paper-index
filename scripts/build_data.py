@@ -486,6 +486,7 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
         "WPT / 无线供电",
         (
             _rx(r"\bwireless[- ]+power(?![- ]+amplifier)\b"),
+            _rx(r"\b(?:inductively|magnetically)[- ]coupled\b.*\b(?:power[- ](?:receiv\w*|transfer)|rectifiers?)\b"),
             _rx(r"\b(?:wpt|ipt|inductive\s+power(?:\s+(?:transfer|link|delivery|receiver|transmission))?|resonant\s+wireless\s+power|wireless\s+charging|wireless\s+battery\s+charg\w*|inductive\s+(?:charging|telemetry|link\s+power)|capacitive\s+power\s+transfer|acoustic\s+power\s+transfer|ultrasonic\s+power\s+(?:transfer|delivery|receiver|link)|wireless\s+power\s+and\s+data|simultaneous\s+wireless\s+information\s+and\s+power|swipt|qi[- ]compliant|rectennas?)\b"),
             _rx(r"\bremotely[- ]powered\b|\bwirelessly[- ]powered\b|\binductively[- ]powered\b|\bultrasonically[- ]powered\b"),
         ),

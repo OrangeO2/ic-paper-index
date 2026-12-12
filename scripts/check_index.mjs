@@ -1,5 +1,8 @@
 // Run with node scripts/check_index.mjs, using only the public release files.
 import assert from 'node:assert/strict'
+import { readRoute, routeHash } from '../src_app/src/lib/routes.js'
+import { relatedPapers } from '../src_app/src/lib/related.js'
+import { parseQuery, parseUserBackup, exportUserBackup, computeZeroResultRecoveries } from '../src_app/src/lib/paperEngine.js'
 import { createHydrationContext, hydrateShard, createDefaultFilters, runQueryAndFacets,
   createEmptyUserStore, computeAnalytics, toJSON, toIEEECitation, paperToBibTeX } from '../src_app/src/lib/paperEngine.js'
 
@@ -70,6 +73,57 @@ function single(q) {
   assert.equal(rows.length, 1, q)
   return rows[0]
 }
+// Search the way readers do. Compare the actual paper IDs, not just counts.
+for (const [base, ...queries] of [
+  ['year:2025 SAR ADC', '2025 SAR ADC', '2025年 SAR-ADC'],
+  ['venue:JSSC year:2024 LDO', 'JSSC 2024 LDO'],
+  ['venue:ISSCC year:2025 SAR ADC', 'ISSCC 2025 SAR-ADC'],
+  ['10-bit SAR ADC', '10b SAR ADC', '10-b SAR ADC', '10bit SAR-ADC', '10 bit SAR ADC'],
+  ['1 GHz', '1000 MHz', '1.0GHz'],
+  ['1 GS/s', '1000MSps', '1.00 GS/s'],
+  ['tag:WPT', '无线充电', '无线供电', '无线电能传输'],
+  ['aff:"Shanghai Jiao Tong University"', '上海交通大学', '上海交大', 'aff:SJTU'],
+]) {
+  const expected = doiSet(find(base))
+  assert.ok(expected.size, base)
+  for (const q of queries) assert.deepEqual(doiSet(find(q)), expected, q)
+}
+assert.ok(find('2025 SAR ADC').every(p => p.year === 2025))
+assert.ok(find('锁相环').length > 1000)
+assert.ok(find('13.56 MHz tag:WPT tag:rectifier').some(p => p.doi === '10.1109/ASSCC.2016.7844172'))
+assert.ok(find('无线供电').every(p => !/wireless power[- ]amplifier/i.test(p.titlePlain)))
+assert.ok(find('10bit SAR ADC').every(p => /(?:^|[^\d.])10[-\s]*b(?:its?)?\b/i.test(p.titlePlain)))
+assert.deepEqual(doiSet(find('(ISSCC OR JSSC) 2025 SAR ADC')), doiSet(find('(v:ISSCC OR v:JSSC) y:2025 SAR ADC')))
+assert.equal(parseQuery('"2025"').ast.atom.kind, 'text')
+assert.equal(parseQuery('2025', false, 'title').ast.atom.kind, 'text')
+assert.equal(parseQuery('2025', true).isRegex, true)
+for (const q of ['https://doi.org/10.1109/JSSC.2004.824703', 'https://dx.doi.org/10.1109%2FJSSC.2004.824703',
+  'https://ieeexplore.ieee.org/document/1278574', 'https://ieeexplore.ieee.org/abstract/document/1278574?ref=test']) {
+  assert.equal(single(q).doi, '10.1109/JSSC.2004.824703')
+}
+const query = '2025 ISSCC 10bit SAR ADC'
+const relax = computeZeroResultRecoveries(papers, { ...createDefaultFilters(), query }, saved, parseQuery(query))
+assert.ok(relax.some(r => r.patch.query === '2025 ISSCC SAR ADC' && r.count === find('2025 ISSCC SAR ADC').length))
+const pair = find('au:"Tianqi Lu" "Coil-Reused" rectifier')
+assert.equal(pair.length, 2)
+assert.equal(relatedPapers(pair[0], papers)[0].paper, pair[1])
+const keys = pair.map(p => p.doi)
+const filters = { ...createDefaultFilters(), query: '2025 SAR ADC', sortBy: 'title', sortDir: 'asc',
+  venues: ['ISSCC', 'JSSC'], subtags: ['SAR ADC'], yearRange: [2024, 2026] }
+assert.deepEqual(readRoute(routeHash(filters, keys[0])), { filters, paper: keys[0] })
+const list = readRoute(routeHash({ ...createDefaultFilters(), papers: keys.map(k => k.toLowerCase()) })).filters
+assert.deepEqual(doiSet(runQueryAndFacets(papers, list, db, saved).rows), doiSet(pair))
+const library = { ...createEmptyUserStore(), notes: { [keys[0]]: 'onlyInLocalNotes' },
+  folders: { [keys[0]]: 'group' }, metrics: { [keys[0]]: { field: 'example' } },
+  searches: [{ name: 'search', hash: routeHash(filters) }] }
+const personal = { ...createDefaultFilters(), tab: 'saved', folder: 'group', query: 'onlyInLocalNotes' }
+assert.equal(routeHash(personal), '#tab=saved')
+assert.deepEqual(runQueryAndFacets(papers, personal, db, library).rows, [pair[0]])
+assert.equal(find(personal.query).length, 0)
+const restored = parseUserBackup(exportUserBackup(library))
+for (const key of ['notes', 'folders', 'metrics', 'searches']) assert.deepEqual(restored[key], library[key])
+assert.deepEqual(parseUserBackup('{"notes":{"old":"note"}}').notes, {old: 'note'})
+
 assert.match(single('doi:10.1109/JSSC.2004.824703').title, /Bluetooth RF Transceiver/)
 assert.match(single('doi:10.1109/ISSCC.2002.993107').title, /\b5 GHz/)
 const old = single('doi:10.1109/TMTT.2010.2077891')

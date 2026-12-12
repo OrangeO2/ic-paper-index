@@ -154,6 +154,9 @@ export function InsightsView({
     }))
   }, [analytics, rankDim, rankCap, venues])
 
+  const hitYears = years.filter((year, i) => analytics.totalByYear[i] > 0)
+  const hitRange = hitYears.length === 0 ? '无出版记录'
+    : hitYears.length === 1 ? String(hitYears[0]) : hitYears[0] + '–' + hitYears.at(-1)
   const activeYearSingle =
     filters.yearRange[0] === filters.yearRange[1] ? filters.yearRange[0] : null
 
@@ -174,7 +177,7 @@ export function InsightsView({
       <div className="ex-mv-head">
         <span className="ex-mv-title">各刊篇数（{venues.length} 刊）</span>
         <span className="ex-mv-sub">
-          {filters.yearRange[0]}–{filters.yearRange[1]}
+          {hitRange}
         </span>
       </div>
       <div className="ex-mv-rows ex-mv-rows--scroll">
@@ -224,7 +227,7 @@ export function InsightsView({
         categoryStyle="hidden"
         title={
           activeFilterCount > 0
-            ? `当前筛选结果（${filters.yearRange[0]}–${filters.yearRange[1]}）`
+            ? `当前筛选结果（${hitRange}）`
             : `论文统计概览（${filters.yearRange[0]}–${filters.yearRange[1]}）`
         }
         description={`仅统计出版题录，当前筛选另有 ${analytics.excludedAgenda} 条会议议程。候选单位不计入机构排行。${filters.hideNonTech ? `已隐藏 ${nonTechTotal.toLocaleString()} 条非技术及重复题录。` : ''}`}

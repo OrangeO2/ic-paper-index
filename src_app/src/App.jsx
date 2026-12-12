@@ -5,6 +5,9 @@ import React, {
   useRef,
   useState,
 } from 'react'
+import { publicLink, readRoute, routeHash } from './lib/routes.js'
+import { CompareDialog } from './components/CompareDialog.jsx'
+import { relatedPapers } from './lib/related.js'
 import { DetailDrawer } from './components/DetailDrawer.jsx'
 import { ErrorBoundary } from './components/ErrorBoundary.jsx'
 import { InsightsView } from './components/InsightsView.jsx'
@@ -67,6 +70,9 @@ const PRESET_NON_ALL = QUICK_PRESETS.filter((p) => p.kind !== 'reset')
 const NON_TECH_TOPIC = '编辑部/索引/更正/评论'
 const YEARS_2000_2026 = Array.from({ length: 27 }, (_, i) => 2000 + i)
 const SEARCH_PHRASES = [
+  'ISSCC 2025 SAR ADC',
+  '13.56 MHz 整流器',
+  '上海交通大学 LDO',
   '(buck OR boost) 28nm',
   'doherty PA venue:TMTT',
   '(GAA OR CFET) venue:VLSI',
@@ -89,18 +95,6 @@ const VENUE_GROUP_DEFS = [
 function sortMergedRows(rows) {
   rows.sort((a, b) => (b.year - a.year) || (a.venueId - b.venueId) || (a.sectionId - b.sectionId) || (a.id - b.id))
   return rows
-}
-
-function readInitialRoute() {
-  try {
-    const h = (window.location.hash || '').replace(/^#/, '')
-    const p = new URLSearchParams(h).get('tab')
-    if (p === 'tutorials') return { tab: 'explore', tutorialOnly: true }
-    if (p === 'explore' || p === 'insights' || p === 'saved') return { tab: p, tutorialOnly: false }
-  } catch {
-    // ignore
-  }
-  return { tab: 'explore', tutorialOnly: false }
 }
 
 export default function App() {
@@ -220,21 +214,20 @@ export default function App() {
     [venueMetaList]
   )
 
-  const [filters, setFilters] = useState(() => {
-    const init = readInitialRoute()
-    return {
-      ...createDefaultFilters(),
-      tab: init.tab,
-      tutorialOnly: init.tutorialOnly,
-    }
-  })
+  const [initialRoute] = useState(() => readRoute(location.hash))
+  const [filters, setFilters] = useState(initialRoute.filters)
+  const exploreFilters = useRef(createDefaultFilters())
+  const savedFilters = useRef({ ...createDefaultFilters(), tab: 'saved' })
+  const [showSearchFilters, setShowSearchFilters] = useState(false)
+  const [showSearchChart, setShowSearchChart] = useState(false)
+  const [comparison, setComparison] = useState(null)
   const [userStore, setUserStore] = useState(loadUserStore)
   const [showMoreFilters, setShowMoreFilters] = useState(false)
   const [stripChartDim, setStripChartDim] = useState('topic') // 'topic' | 'aff'
   const [expandedIds, setExpandedIds] = useState(() => new Set())
   const [selectedIds, setSelectedIds] = useState(() => new Set())
   const [focusedIndex, setFocusedIndex] = useState(-1)
-  const [drawerPaperId, setDrawerPaperId] = useState(null)
+  const [drawerPaperId, setDrawerPaperId] = useState(initialRoute.paper)
   const [showShortcuts, setShowShortcuts] = useState(false)
   const [toastMsg, setToastMsg] = useState('')
   const [yearDraft, setYearDraft] = useState(() => [2000, 2026])
@@ -243,7 +236,7 @@ export default function App() {
   const listRef = useRef(null)
   const restoreInputRef = useRef(null)
   const toastTimerRef = useRef(null)
-  const hadQueryRef = useRef(false)
+  const hadQueryRef = useRef(Boolean(initialRoute.filters.query))
   const savedNonQuerySortRef = useRef({ sortBy: 'year', sortDir: 'desc' })
   const manualSortDuringQueryRef = useRef(false)
 
@@ -287,17 +280,28 @@ export default function App() {
     hadQueryRef.current = hasQueryText
   }, [hasQueryText])
 
-  // Respond to external hash route jumps (#tab=explore|insights|saved; #tab=tutorials -> explore + tutorialOnly)
+  // Replace partial queries while typing. Opening a paper creates one Back step.
+  const lastPaper = useRef(initialRoute.paper)
+  useEffect(() => {
+    const hash = routeHash(filters, drawerPaperId)
+    if (location.hash !== hash) {
+      const push = !lastPaper.current && drawerPaperId && filters.tab !== 'saved'
+      const url = location.href.split('#')[0] + hash
+      if (push) history.pushState(null, '', url)
+      else history.replaceState(null, '', url)
+    }
+    lastPaper.current = drawerPaperId
+  }, [filters, drawerPaperId])
   useEffect(() => {
     const onHash = () => {
-      const next = readInitialRoute()
-      setFilters((prev) => {
-        if (next.tutorialOnly) {
-          if (prev.tab === 'explore' && prev.tutorialOnly && !prev.eaOnly) return prev
-          return { ...prev, tab: 'explore', tutorialOnly: true, eaOnly: false }
-        }
-        return prev.tab === next.tab ? prev : { ...prev, tab: next.tab }
-      })
+      const next = readRoute(location.hash)
+      lastPaper.current = next.paper
+      setDrawerPaperId(next.paper)
+      hadQueryRef.current = !!next.filters.query
+      setFilters(next.filters)
+      setFocusedIndex(-1)
+      setShowSearchFilters(false)
+      setShowSearchChart(false)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -305,8 +309,8 @@ export default function App() {
 
   // Single-pass query + disjunctive facets + relevance ranking (with timing telemetry)
   const parsedQuery = useMemo(
-    () => parseQuery(filters.query, filters.isRegex),
-    [filters.query, filters.isRegex]
+    () => parseQuery(filters.query, filters.isRegex, filters.scope),
+    [filters.query, filters.isRegex, filters.scope]
   )
 
   const effectiveSortBy =
@@ -323,32 +327,43 @@ export default function App() {
       ? (savedNonQuerySortRef.current?.sortDir || 'desc')
       : filters.sortDir
 
-  const { queryResult, sortedRows, lastQueryMs } = useMemo(() => {
-    if (!db) return { queryResult: { rows: [], facets: null }, sortedRows: [], lastQueryMs: 0 }
-    const t0 = typeof performance !== 'undefined' ? performance.now() : 0
-    const qr = runQueryAndFacets(allRows, filters, db, userStore, parsedQuery)
-    const sr = sortPapers(qr.rows, effectiveSortBy, effectiveSortDir, parsedQuery, filters.scope)
-    const t1 = typeof performance !== 'undefined' ? performance.now() : 0
-    return { queryResult: qr, sortedRows: sr, lastQueryMs: +(t1 - t0).toFixed(2) }
-  }, [allRows, filters, db, userStore, parsedQuery, effectiveSortBy, effectiveSortDir])
-
-  const zeroRecoveries = useMemo(() => {
-    if (!db || sortedRows.length > 0) return []
-    return computeZeroResultRecoveries(allRows, filters, userStore, parsedQuery)
-  }, [db, sortedRows.length, allRows, filters, userStore, parsedQuery])
-
-  const analytics = useMemo(() => {
-    if (!db) return null
-    // The list charts describe search hits. The statistics tab counts publications only.
-    return computeAnalytics(queryResult.rows, db, { includeAgenda: filters.tab !== 'insights' })
-  }, [queryResult.rows, db, filters.tab])
-
-  const savedStats = useMemo(() => getSavedStats(userStore), [userStore])
+  const savedStore = filters.tab === 'saved' ? userStore : null
+  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 720px)').matches)
+  useEffect(() => {
+    const media = matchMedia('(max-width: 720px)')
+    const onChange = e => setNarrow(e.matches)
+    media.addEventListener('change', onChange)
+    return () => media.removeEventListener('change', onChange)
+  }, [])
+  const focusedSearch = filters.tab === 'saved' || hasQueryText || filters.papers.length > 0
+  const compactTools = focusedSearch || narrow
   const activeFilterCount = useMemo(
     () => countActiveFilters(filters, allVenues.length || 15),
     [filters, allVenues.length]
   )
+  const autoCollapseChart = compactTools || activeFilterCount > 0
+  const stripExpanded = autoCollapseChart ? showSearchChart : userStore.stripExpanded
+  const { queryResult, sortedRows, lastQueryMs } = useMemo(() => {
+    if (!db) return { queryResult: { rows: [], facets: null }, sortedRows: [], lastQueryMs: 0 }
+    const t0 = typeof performance !== 'undefined' ? performance.now() : 0
+    const qr = runQueryAndFacets(allRows, filters, db, savedStore, parsedQuery)
+    const sr = sortPapers(qr.rows, effectiveSortBy, effectiveSortDir, parsedQuery, filters.scope)
+    const t1 = typeof performance !== 'undefined' ? performance.now() : 0
+    return { queryResult: qr, sortedRows: sr, lastQueryMs: +(t1 - t0).toFixed(2) }
+  }, [allRows, filters, db, savedStore, parsedQuery, effectiveSortBy, effectiveSortDir])
 
+  const zeroRecoveries = useMemo(() => {
+    if (!db || isLoadingShards || sortedRows.length > 0) return []
+    return computeZeroResultRecoveries(allRows, filters, userStore, parsedQuery)
+  }, [db, sortedRows.length, allRows, filters, userStore, parsedQuery, isLoadingShards])
+
+  const analytics = useMemo(() => {
+    if (!db || filters.tab === 'saved' || (filters.tab === 'explore' && !stripExpanded)) return null
+    // The list charts describe search hits. The statistics tab counts publications only.
+    return computeAnalytics(queryResult.rows, db, { includeAgenda: filters.tab !== 'insights' })
+  }, [queryResult.rows, db, filters.tab, stripExpanded])
+
+  const savedStats = useMemo(() => getSavedStats(userStore), [userStore])
   const publishedTotal = useMemo(() => {
     if (isLoadingShards || incomplete || !db) {
       return allRows.filter((r) => !r.isAgenda && (!filters.hideNonTech || r.is_tech)).length
@@ -360,21 +375,30 @@ export default function App() {
     : filters.recordScope === 'published' ? publishedTotal : publishedTotal + agendaTotal
 
   // Keep drawer index in sync with current sortedRows
+  const drawerKey = drawerPaperId?.toLowerCase()
   const drawerIndex = useMemo(() => {
-    if (drawerPaperId === null) return -1
-    return sortedRows.findIndex((p) => p.id === drawerPaperId)
-  }, [sortedRows, drawerPaperId])
+    if (!drawerKey) return -1
+    return sortedRows.findIndex((p) => p._doi === drawerKey)
+  }, [sortedRows, drawerKey])
 
   const drawerPaper = useMemo(() => {
-    if (drawerPaperId === null) return null
+    if (!drawerKey) return null
     if (drawerIndex >= 0) return sortedRows[drawerIndex]
-    return allRows.find((p) => p.id === drawerPaperId) || null
-  }, [drawerPaperId, drawerIndex, sortedRows, allRows])
+    return allRows.find((p) => p._doi === drawerKey) || null
+  }, [drawerKey, drawerIndex, sortedRows, allRows])
 
+  const related = useMemo(() => drawerPaper ? relatedPapers(drawerPaper, allRows) : [], [drawerPaper, allRows])
+  const folderNames = useMemo(() => [...new Set(Object.values(userStore.folders))].sort(), [userStore.folders])
+  useEffect(() => {
+    if (drawerPaperId && !drawerPaper && !isLoadingShards) {
+      showToast(incomplete ? '部分刊物未加载，请刷新后重试' : '未找到链接中的题录')
+      setDrawerPaperId(null)
+    }
+  }, [drawerPaperId, drawerPaper, isLoadingShards, incomplete, showToast])
   // Expose lightweight read-only diagnostic handle for QA & verification
   useEffect(() => {
     window.__EXPLORER_DIAG__ = {
-      version: '2.2.0',
+      version: '2.3.0',
       recordScope: filters.recordScope,
       agendaCount: queryResult.facets?.agendaCount || 0,
       corpusTotal: allRows.length,
@@ -415,35 +439,48 @@ export default function App() {
 
   /* ---------- Filter & User Store Handlers ---------- */
   const setTab = useCallback((nextTab) => {
-    if (nextTab === 'tutorials') {
-      setFilters((prev) => ({
-        ...prev,
-        tab: 'explore',
-        tutorialOnly: true,
-        eaOnly: false,
-      }))
-      setFocusedIndex(-1)
-      try {
-        window.location.hash = 'tab=explore'
-      } catch {
-        // ignore
-      }
-      window.scrollTo({ top: 0, behavior: 'auto' })
-      return
+    const tab = nextTab === 'tutorials' ? 'explore' : nextTab
+    let next = filters
+    if (tab === 'saved' && filters.tab !== 'saved') {
+      exploreFilters.current = filters
+      next = savedFilters.current
+    } else if (tab !== 'saved' && filters.tab === 'saved') {
+      savedFilters.current = filters
+      next = exploreFilters.current
     }
-    const target = nextTab === 'insights' || nextTab === 'saved' ? nextTab : 'explore'
-    setFilters((prev) => ({
-      ...prev,
-      tab: target,
-    }))
+    hadQueryRef.current = Boolean(next.query.trim())
+    setFilters({ ...next, tab, ...(nextTab === 'tutorials' ? { tutorialOnly: true, eaOnly: false } : {}) })
     setFocusedIndex(-1)
-    try {
-      window.location.hash = `tab=${target}`
-    } catch {
-      // ignore
-    }
+    setShowSearchFilters(false)
+    setShowSearchChart(false)
     window.scrollTo({ top: 0, behavior: 'auto' })
-  }, [])
+  }, [filters])
+
+  const copyLink = async (target, paper) => {
+    const ok = await copyTextToClipboard(publicLink(target, paper))
+    showToast(ok ? (paper ? '已复制单篇链接' : target.papers.length ? '已复制文献清单链接' : '已复制检索链接') : '复制失败，请检查剪贴板权限')
+  }
+
+  const hiddenSelected = useMemo(() => {
+    if (!selectedIds.size) return 0
+    return selectedIds.size - sortedRows.reduce((sum, row) => sum + Number(selectedIds.has(row.id)), 0)
+  }, [selectedIds, sortedRows])
+
+  const searchHash = routeHash(filters)
+  const pinned = userStore.searches.some(item => item.hash === searchHash)
+  const togglePinned = () => {
+    const name = [filters.query.trim(), ...filters.venues, ...filters.subtags, ...filters.procs,
+      ...filters.topics, ...filters.docTypes, ...filters.normAffs, filters.author,
+      filters.tutorialOnly && '会议短课', filters.eaOnly && '在线优先',
+      filters.recordScope === 'published' && '出版题录', filters.recordScope === 'agenda' && '会议议程',
+      filters.papers.length && ('清单 ' + filters.papers.length + ' 篇'),
+      ...(filters.yearRange.join('-') !== '2000-2026' ? [filters.yearRange.join('–')] : [])]
+      .filter(Boolean).join(' · ') || '自定义筛选'
+    setUserStore(prev => ({ ...prev, searches: pinned
+      ? prev.searches.filter(s => s.hash !== searchHash)
+      : [...prev.searches, { name, hash: searchHash }] }))
+    showToast(pinned ? '已移除保存的检索' : '已保存，可从首页或收藏页打开')
+  }
 
   const resetAllFilters = useCallback(() => {
     hadQueryRef.current = false
@@ -453,6 +490,8 @@ export default function App() {
       ...createDefaultFilters(),
       tab: prev.tab,
     }))
+    setShowSearchFilters(false)
+    setShowSearchChart(false)
     setSelectedIds(new Set())
     setExpandedIds(new Set())
     setFocusedIndex(-1)
@@ -579,6 +618,20 @@ export default function App() {
     })
   }, [])
 
+  const assignFolder = useCallback((papers, value) => {
+    const name = value.trim()
+    setUserStore(prev => {
+      const folders = { ...prev.folders }
+      const bookmarks = { ...prev.bookmarks }
+      for (const { doi } of papers) {
+        if (name) { folders[doi] = name; bookmarks[doi] = true }
+        else delete folders[doi]
+      }
+      return { ...prev, folders, bookmarks }
+    })
+    showToast(name ? '已加入「' + name + '」' : '已移出文件夹')
+  }, [showToast])
+
   const handleToggleExpand = useCallback((paperId) => {
     setExpandedIds((prev) => {
       const next = new Set(prev)
@@ -598,7 +651,7 @@ export default function App() {
   }, [])
 
   const handleOpenDetail = useCallback((paper, idx) => {
-    setDrawerPaperId(paper.id)
+    setDrawerPaperId(paper.doi)
     if (typeof idx === 'number' && idx >= 0) setFocusedIndex(idx)
   }, [])
 
@@ -708,8 +761,8 @@ export default function App() {
     else if (dim === 'author') filterByAuthor(label)
     else if (dim === 'subtag') filterBySubtag(label)
     else if (dim === 'proc') filterByProc(label)
-    setTab('explore')
-  }, [filterByAff, filterByAuthor, filterBySubtag, filterByProc, setTab])
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }, [filterByAff, filterByAuthor, filterBySubtag, filterByProc])
 
   /* ---------- Exports & Backup / Restore ---------- */
   const getExportTarget = useCallback(() => {
@@ -768,6 +821,9 @@ export default function App() {
           bookmarks: { ...prev.bookmarks, ...parsed.bookmarks },
           status: { ...prev.status, ...parsed.status },
           notes: { ...prev.notes, ...parsed.notes },
+          folders: { ...prev.folders, ...parsed.folders },
+          metrics: { ...prev.metrics, ...parsed.metrics },
+          searches: [...prev.searches, ...parsed.searches.filter(item => !prev.searches.some(s => s.hash === item.hash))],
         }))
         showToast(
           `已合并恢复：${parsed.counts.bookmarks} 收藏 · ${parsed.counts.status} 状态 · ${parsed.counts.notes} 笔记`
@@ -792,14 +848,23 @@ export default function App() {
 
   /* ---------- Global Keyboard Shortcuts ---------- */
   useEffect(() => {
+    const focusSearch = () => {
+      if (filters.tab === 'insights') setTab('explore')
+      if (drawerPaperId) setDrawerPaperId(null)
+      window.scrollTo({ top: 0, behavior: 'instant' })
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus({ preventScroll: true })
+        searchInputRef.current?.select()
+      })
+    }
     const onKey = (e) => {
+      if (document.querySelector('dialog[open]')) return
       const tag = (e.target?.tagName || '').toUpperCase()
       const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
-        if (filters.tab === 'insights') setTab('explore')
-        setTimeout(() => searchInputRef.current?.focus(), 20)
+        focusSearch()
         return
       }
 
@@ -817,8 +882,7 @@ export default function App() {
 
       if (e.key === '/') {
         e.preventDefault()
-        if (filters.tab === 'insights') setTab('explore')
-        setTimeout(() => searchInputRef.current?.focus(), 20)
+        focusSearch()
         return
       }
       if (e.key === '?') {
@@ -846,7 +910,7 @@ export default function App() {
         })
       } else if (e.key === 'Enter' && drawerPaperId === null && focusedIndex >= 0 && sortedRows[focusedIndex]) {
         e.preventDefault()
-        setDrawerPaperId(sortedRows[focusedIndex].id)
+        setDrawerPaperId(sortedRows[focusedIndex].doi)
       } else if (e.key.toLowerCase() === 'b') {
         const target =
           drawerPaper || (focusedIndex >= 0 ? sortedRows[focusedIndex] : null)
@@ -1074,13 +1138,24 @@ export default function App() {
   // Active dismissible filter chips
   const activeChips = useMemo(() => {
     const chips = []
-    if (filters.query.trim()) {
-      const sc = SEARCH_SCOPES.find((s) => s.value === filters.scope)?.label || '全部'
-      chips.push({
-        key: 'q',
-        label: `${filters.isRegex ? '正则' : sc}: ${filters.query.trim()}`,
-        onRemove: () => setFilters((p) => ({ ...p, query: '' })),
-      })
+    const q = filters.query.trim()
+    if (q && (filters.tab === 'insights' || filters.isRegex)) {
+      chips.push({ key: 'q', label: q, onRemove: () => setFilters(p => ({ ...p, query: '' })) })
+    } else if (q) {
+      for (const { start, without, label } of parsedQuery.recognized) {
+        chips.push({
+          key: 'term-' + start, label,
+          onRemove: () => setFilters(p => ({ ...p, query: without })),
+        })
+      }
+    }
+    if (filters.papers.length) {
+      chips.push({ key: 'papers', label: '文献清单 · ' + filters.papers.length,
+        onRemove: () => setFilters(p => ({ ...p, papers: [] })) })
+    }
+    if (filters.tab === 'saved' && filters.folder) {
+      chips.push({ key: 'folder', label: '文件夹 · ' + filters.folder,
+        onRemove: () => setFilters(p => ({ ...p, folder: '' })) })
     }
     for (const v of filters.venues) {
       chips.push({
@@ -1174,7 +1249,7 @@ export default function App() {
       })
     }
     return chips
-  }, [filters])
+  }, [filters, parsedQuery])
 
   // Graceful missing database screen
   if (!hasSource || !db) {
@@ -1227,7 +1302,7 @@ export default function App() {
     .map(([v, c]) => ({ value: v, label: formatVolTypeLabel(v), count: c }))
 
   return (
-    <div className="ex-app">
+    <div className={`ex-app${focusedSearch ? ' is-searching' : ''}`}>
       {/* Hidden JSON restore file input */}
       <input
         ref={restoreInputRef}
@@ -1310,7 +1385,7 @@ export default function App() {
       )}
 
       {/* Hero KPI Band w/ subtle #0007 Dot Grid Background & live #0035 Stats Section */}
-      <div className="ex-hero-band">
+      {!focusedSearch && <div className="ex-hero-band">
         <div className="ex-dotgrid-wrap" aria-hidden="true" data-dakota-id="0007">
           <ErrorBoundary label="DotGridBackground #0007">
             <DotGridBackground
@@ -1363,7 +1438,7 @@ export default function App() {
             />
           </ErrorBoundary>
         </div>
-      </div>
+      </div>}
 
       {/* Main Content */}
       <main className="ex-main">
@@ -1372,6 +1447,11 @@ export default function App() {
             <ErrorBoundary label="InsightsView">
               {activeChips.length > 0 && (
                 <div className="ex-chips-bar" style={{ marginBottom: 16 }}>
+                  {filters.subtags.length > 1 && <select className="ex-sort-select" aria-label="组合方向"
+                    value={filters.subtagMode} onChange={e => setFilters(p => ({ ...p, subtagMode: e.target.value }))}>
+                    <option value="or">满足任一方向</option>
+                    <option value="and">同时满足各方向</option>
+                  </select>}
                   {activeChips.map((ch) => (
                     <span key={ch.key} className="ex-chip">
                       <span>{ch.label}</span>
@@ -1425,6 +1505,11 @@ export default function App() {
                     value={filters.savedFilter}
                     onChange={(val) => setFilters((p) => ({ ...p, savedFilter: val }))}
                   />
+                  <select className="ex-sort-select" aria-label="收藏文件夹" value={filters.folder}
+                    onChange={e => setFilters(p => ({ ...p, folder: e.target.value }))}>
+                    <option value="">全部文件夹</option>
+                    {folderNames.map(name => <option key={name}>{name}</option>)}
+                  </select>
                   <div style={{ display: 'inline-flex', gap: 6 }}>
                     <button type="button" className="ex-btn-sm" onClick={handleBackupUser}>
                       备份 JSON
@@ -1449,10 +1534,18 @@ export default function App() {
                       <TypewriterSearch
                         ref={searchInputRef}
                         value={filters.query}
-                        onChange={(val) => setFilters((p) => ({ ...p, query: val }))}
+                        onChange={(val) => {
+                          if (!hasQueryText) {
+                            setShowSearchFilters(false)
+                            setShowSearchChart(false)
+                            setShowMoreFilters(false)
+                          }
+                          setFocusedIndex(-1)
+                          setFilters(p => ({ ...p, query: val }))
+                        }}
                         onClear={() => setFilters((p) => ({ ...p, query: '' }))}
-                        phrases={SEARCH_PHRASES}
-                        focusedPlaceholder="支持 (括号) · OR / AND · -排除 · &quot;短语&quot; · 前缀* · author: / aff: / year: / proc:"
+                        phrases={filters.tab === 'saved' ? ['搜索收藏中的题录和笔记'] : SEARCH_PHRASES}
+                        focusedPlaceholder={filters.tab === 'saved' ? '搜索收藏中的题录和笔记' : '试试 2025 ISSCC SAR ADC、无线供电、SJTU 或 DOI 链接'}
                         ariaLabel="搜索论文"
                         radius={12}
                         borderColor={!parsedQuery.valid ? '#DC2626' : '#E5E7EB'}
@@ -1480,7 +1573,9 @@ export default function App() {
                             >
                               {SEARCH_SCOPES.map((sc) => (
                                 <option key={sc.value} value={sc.value}>
-                                  {sc.label}
+                                  {sc.value === 'all'
+                                    ? (filters.tab === 'saved' ? (narrow ? '含笔记' : '题录和笔记') : (narrow ? '全部' : sc.label))
+                                    : (narrow ? sc.label.replace('仅', '') : sc.label)}
                                 </option>
                               ))}
                             </select>
@@ -1547,6 +1642,34 @@ export default function App() {
                   </div>
                 )}
 
+                {userStore.searches.length > 0 && (!hasQueryText || filters.tab === 'saved') && (
+                  <div className="ex-pins">
+                    <span>已保存的检索</span>
+                    {userStore.searches.map(item => <div className="ex-pin" key={item.hash}>
+                      <a title={item.name} href={item.hash}>{item.name}</a>
+                      <button className="ex-chip-x" onClick={() => setUserStore(prev => ({
+                        ...prev, searches: prev.searches.filter(s => s.hash !== item.hash)
+                      }))} aria-label={'删除检索 ' + item.name}>×</button>
+                    </div>)}
+                  </div>
+                )}
+                {compactTools && (
+                  <div className="ex-search-tools-inline">
+                    <button className="ex-btn-sm" aria-expanded={showSearchFilters}
+                      onClick={() => setShowSearchFilters(v => !v)}>
+                      {showSearchFilters ? '收起筛选' : '刊物与筛选'}
+                    </button>
+                    {filters.tab === 'explore' && <>
+                      <button className="ex-btn-sm" aria-expanded={showSearchChart}
+                        onClick={() => setShowSearchChart(v => !v)}>{showSearchChart ? '收起趋势' : '年度趋势'}</button>
+                      {!filters.isRegex && activeFilterCount > 0 && <button className="ex-btn-sm" aria-pressed={pinned}
+                        onClick={togglePinned}>{pinned ? '已保存' : '保存检索'}</button>}
+                      {!filters.isRegex && activeFilterCount > 0 && <button className="ex-btn-sm" onClick={() => copyLink(filters)}>复制检索链接</button>}
+                    </>}
+                    {hasQueryText && <button className="ex-link-btn" onClick={resetAllFilters}>重置</button>}
+                  </div>
+                )}
+                {(!compactTools || showSearchFilters) && <>
                 {/* Monochrome horizontal toolbar: venue group quick-select + utility toggles */}
                 <div className="ex-toolbar-row">
                   <div className="ex-toolbar-left" data-dakota-id="0941">
@@ -1949,12 +2072,13 @@ export default function App() {
                     onToggle={(val) => handleTogglePreset(val)}
                   />
                 </div>
+                </>}
               </section>
 
               {/* Compact Collapsible Analytics Strip (DEFAULT EXPANDED) */}
-              {filters.tab === 'explore' && (
+              {filters.tab === 'explore' && (!compactTools || stripExpanded) && (
                 <section className="ex-strip-card" aria-label="年度趋势">
-                  <div className={`ex-strip-head ${!userStore.stripExpanded ? 'is-collapsed' : ''}`}>
+                  <div className={`ex-strip-head ${!stripExpanded ? 'is-collapsed' : ''}`}>
                     <div className="ex-strip-title-group">
                       <span className="ex-strip-title">年度趋势</span>
                       <span className="ex-strip-note">
@@ -1973,20 +2097,20 @@ export default function App() {
                         type="button"
                         className="ex-btn-sm"
                         data-testid="toggle-strip-btn"
-                        aria-expanded={userStore.stripExpanded}
+                        aria-expanded={stripExpanded}
                         onClick={() =>
-                          setUserStore((prev) => ({
+                          autoCollapseChart ? setShowSearchChart(v => !v) : setUserStore((prev) => ({
                             ...prev,
                             stripExpanded: !prev.stripExpanded,
                           }))
                         }
                       >
-                        {userStore.stripExpanded ? '收起' : '展开'}
+                        {stripExpanded ? '收起' : '展开'}
                       </button>
                     </div>
                   </div>
 
-                  {userStore.stripExpanded && (
+                  {stripExpanded && (
                     <div className="ex-strip-body">
                       <div className="ex-strip-pane" data-dakota-id="3048">
                         <div className="ex-pane-head">
@@ -2072,6 +2196,11 @@ export default function App() {
               {/* Active Filter Dismiss Chips */}
               {activeChips.length > 0 && (
                 <div className="ex-chips-bar" data-testid="active-chips">
+                  {filters.subtags.length > 1 && <select className="ex-sort-select" aria-label="组合方向"
+                    value={filters.subtagMode} onChange={e => setFilters(p => ({ ...p, subtagMode: e.target.value }))}>
+                    <option value="or">满足任一方向</option>
+                    <option value="and">同时满足各方向</option>
+                  </select>}
                   {activeChips.map((ch) => (
                     <span key={ch.key} className="ex-chip">
                       <span>{ch.label}</span>
@@ -2085,14 +2214,8 @@ export default function App() {
                       </button>
                     </span>
                   ))}
-                  <button
-                    type="button"
-                    className="ex-link-btn"
-                    onClick={resetAllFilters}
-                    data-testid="reset-filters-btn"
-                  >
-                    重置
-                  </button>
+                  {!hasQueryText && <button type="button" className="ex-link-btn" onClick={resetAllFilters}
+                    data-testid="reset-filters-btn">重置</button>}
                 </div>
               )}
 
@@ -2100,9 +2223,24 @@ export default function App() {
               {selectedIds.size > 0 && (
                 <div className="ex-batch-bar" data-testid="batch-bar">
                   <span className="tnum">
-                    已勾选 <strong>{selectedIds.size}</strong> 条记录，含筛选后隐藏的勾选项
+                    已勾选 <strong>{selectedIds.size}</strong> 条{hiddenSelected > 0 && `，其中 ${hiddenSelected} 条不在当前结果中`}
                   </span>
                   <div className="ex-batch-ops">
+                    <button type="button" className="ex-btn-sm is-primary"
+                      onClick={() => setComparison(getExportTarget().rows)}>论文对比</button>
+                    <button type="button" className="ex-btn-sm" onClick={() => {
+                      const rows = getExportTarget().rows
+                      copyLink({ ...createDefaultFilters(), papers: rows.map(p => p.doi),
+                        hideNonTech: rows.every(p => p.is_tech || p.isAgenda) })
+                    }}>复制清单链接</button>
+                    <form className="ex-folder-form" onSubmit={e => {
+                      e.preventDefault()
+                      const name = e.currentTarget.elements.folder.value.trim()
+                      if (name) assignFolder(getExportTarget().rows, name)
+                    }}>
+                      <input name="folder" aria-label="批量收藏文件夹" list="ex-folders" maxLength={64} placeholder="文件夹名称" />
+                      <button type="submit" className="ex-btn-sm">加入文件夹</button>
+                    </form>
                     <button type="button" className="ex-btn-sm" onClick={handleBatchBookmark}>
                       ★ 批量收藏
                     </button>
@@ -2171,6 +2309,12 @@ export default function App() {
                 </div>
 
                 <div className="ex-results-right">
+                  {!compactTools && activeFilterCount > 0 && !filters.isRegex && <>
+                    <button className="ex-btn-sm" aria-pressed={pinned} onClick={togglePinned}>{pinned ? '已保存' : '保存检索'}</button>
+                    <button className="ex-btn-sm" onClick={() => copyLink(filters)}>复制检索链接</button>
+                  </>}
+                  {!narrow && selectedIds.size === 0 && sortedRows.length > 0 &&
+                    <span className="ex-count-mono">勾选论文可对比</span>}
                   <select
                     className="ex-sort-select"
                     aria-label="排序方式"
@@ -2216,6 +2360,11 @@ export default function App() {
                   <VirtualPaperList
                     ref={listRef}
                     rows={sortedRows}
+                    scope={filters.scope}
+                    saved={filters.tab === 'saved'}
+                    loading={isLoadingShards}
+                    emptyLibrary={filters.tab === 'saved' && savedStats.total === 0}
+                    onExplore={() => setTab('explore')}
                     density={userStore.density}
                     parsedQuery={parsedQuery}
                     userStore={userStore}
@@ -2265,17 +2414,34 @@ export default function App() {
         </div>
       </footer>
 
+      <datalist id="ex-folders">{folderNames.map(name => <option key={name} value={name} />)}</datalist>
+      {comparison && <CompareDialog papers={comparison} metrics={userStore.metrics} onClose={() => setComparison(null)}
+        onChange={(doi, field, value) => setUserStore(prev => {
+          const metrics = { ...prev.metrics }
+          const entry = { ...metrics[doi] }
+          if (value) entry[field] = value
+          else delete entry[field]
+          if (Object.keys(entry).length) metrics[doi] = entry
+          else delete metrics[doi]
+          return { ...prev, metrics }
+        })} />}
+
       {/* Slide-Over Detail Drawer (#2321 + unmasked #1821) */}
       <DetailDrawer
         paper={drawerPaper}
-        index={drawerIndex >= 0 ? drawerIndex : 0}
+        index={drawerIndex}
+        related={related}
+        onRelated={p => setDrawerPaperId(p.doi)}
+        folderNames={folderNames}
+        onFolder={assignFolder}
+        onShare={paper => copyLink(createDefaultFilters(), paper.doi)}
         total={sortedRows.length}
-        open={drawerPaperId !== null}
+        open={Boolean(drawerPaper)}
         onClose={() => setDrawerPaperId(null)}
         onPrev={() => {
           if (drawerIndex > 0) {
             const nextIdx = drawerIndex - 1
-            setDrawerPaperId(sortedRows[nextIdx].id)
+            setDrawerPaperId(sortedRows[nextIdx].doi)
             setFocusedIndex(nextIdx)
             listRef.current?.scrollToIndex(nextIdx)
           }
@@ -2283,7 +2449,7 @@ export default function App() {
         onNext={() => {
           if (drawerIndex >= 0 && drawerIndex < sortedRows.length - 1) {
             const nextIdx = drawerIndex + 1
-            setDrawerPaperId(sortedRows[nextIdx].id)
+            setDrawerPaperId(sortedRows[nextIdx].doi)
             setFocusedIndex(nextIdx)
             listRef.current?.scrollToIndex(nextIdx)
           }

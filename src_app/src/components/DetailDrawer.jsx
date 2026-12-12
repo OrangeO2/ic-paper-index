@@ -39,6 +39,11 @@ export function DetailDrawer({
   onFilterSubtag,
   onFilterProc,
   onToast,
+  related,
+  onRelated,
+  folderNames,
+  onFolder,
+  onShare,
 }) {
   const [citeFormat, setCiteFormat] = useState('bib') // 'bib' | 'ieee' | 'json'
   const [showRawLatex, setShowRawLatex] = useState(false)
@@ -47,6 +52,8 @@ export function DetailDrawer({
   // Reset per-paper ephemeral toggles when switching paper
   useEffect(() => {
     setShowRawLatex(false)
+    const body = document.querySelector('.ex-drawer-body')
+    if (body?.parentElement) body.parentElement.scrollTop = 0
     setCiteCopied(false)
   }, [paper?.id])
 
@@ -96,14 +103,14 @@ export function DetailDrawer({
         <button
           type="button"
           className="ex-btn-sm"
-          disabled={index >= total - 1}
+          disabled={index < 0 || index >= total - 1}
           onClick={onNext}
           title="下一篇 (→)"
         >
           下一篇 →
         </button>
         <span className="ex-drawer-pos" style={{ marginLeft: 4 }}>
-          {index + 1} / {total.toLocaleString()}
+          {index < 0 ? '列表外' : (index + 1) + ' / ' + total.toLocaleString()}
         </span>
       </div>
       <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -158,7 +165,7 @@ export function DetailDrawer({
       ariaLabel={paper ? `论文详情：${paper.title}` : '论文详情'}
     >
       {paper && (
-        <div className="ex-drawer-body" data-testid="paper-detail-drawer">
+        <div key={paper.doi} className="ex-drawer-body" data-testid="paper-detail-drawer">
           {/* Title + academic metadata line */}
           <div className="ex-drawer-title-block">
             <div className="ex-drawer-meta-line">
@@ -234,6 +241,7 @@ export function DetailDrawer({
           <div className="ex-drawer-sec" data-testid="publication-details">
             <div className="ex-drawer-sec-lbl">{paper.isAgenda ? '议程信息' : paper.ieeeUrl ? 'IEEE Xplore 题录' : '出版信息'}</div>
             <div className="ex-tag-list">
+              <button type="button" className="ex-btn-sm" onClick={() => onShare(paper)}>复制本站单篇链接</button>
               <a className="ex-ext-link" href={paper.ieeeUrl || paper.doiUrl} target="_blank" rel="noopener noreferrer">
                 {paper.isAgenda ? `查看官方议程 · ${paper.agendaSlot}` : paper.ieeeUrl ? `文档号 ${paper.arnumber}` : '查看馆藏题录'}
               </a>
@@ -373,6 +381,19 @@ export function DetailDrawer({
             </div>
           </div>
 
+          <form className="ex-folder-form" onSubmit={e => {
+            e.preventDefault()
+            onFolder([paper], e.currentTarget.elements.folder.value)
+          }}>
+            <input name="folder" aria-label="收藏文件夹名称" list="ex-folders" maxLength={64}
+              defaultValue={userStore.folders[paper.doi] || ''} placeholder="新建或选择收藏文件夹" />
+            <button className="ex-btn-sm" type="submit">保存文件夹</button>
+            {userStore.folders[paper.doi] && <button type="button" className="ex-link-btn" onClick={e => {
+              e.currentTarget.form.elements.folder.value = ''
+              onFolder([paper], '')
+            }}>移出</button>}
+          </form>
+
           {/* Personal Note (auto-saved to localStorage) */}
           <div className="ex-drawer-sec">
             <div className="ex-drawer-sec-lbl">
@@ -387,6 +408,16 @@ export function DetailDrawer({
               data-testid="drawer-note-textarea"
             />
           </div>
+
+          {related.length > 0 && <section className="ex-drawer-sec">
+            <div className="ex-drawer-sec-lbl">相关论文 · 共同署名与题名关键词</div>
+            {related.map(({ paper: other, shared, overlap }) => (
+              <button key={other.doi} type="button" className="ex-related" onClick={() => onRelated(other)}>
+                <small>{other.venue} {other.year} · {shared.length} 位同名作者 · {overlap.slice(0, 3).join(' / ')}</small>
+                {other.titlePlain}
+              </button>
+            ))}
+          </section>}
 
           {/* Citation Box (BibTeX / IEEE / JSON) */}
           <div className="ex-drawer-sec">

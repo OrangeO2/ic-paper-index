@@ -10,6 +10,7 @@ import React, {
 import { FormattedTitle, HighlightText } from '../lib/latex.jsx'
 import {
   STATUS_LABELS,
+  matchContext,
   formatDocTypeLabel,
   formatVenueAbbr,
   formatVolTypeLabel,
@@ -26,6 +27,11 @@ const OVERSCAN = 8
 export const VirtualPaperList = forwardRef(function VirtualPaperList(
   {
     rows,
+    loading,
+    emptyLibrary,
+    scope,
+    saved,
+    onExplore,
     density, // 'comfort' | 'compact'
     parsedQuery,
     userStore,
@@ -199,13 +205,23 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
     [scheduleMeasureFlush]
   )
 
+  if (rows.length === 0 && loading) {
+    return <div className="ex-empty" role="status">正在加载题录…</div>
+  }
+  if (emptyLibrary) {
+    return <div className="ex-empty">
+      <h3 className="ex-empty-title">收藏第一篇论文</h3>
+      <p className="ex-empty-sub">在论文列表点收藏，或在详情中添加笔记。之后可以在这里按文件夹、阅读状态和笔记内容检索。</p>
+      <button className="ex-btn-sm is-primary" onClick={onExplore}>去找论文</button>
+    </div>
+  }
   if (rows.length === 0) {
     return (
       <div className="ex-empty" data-testid="empty-state">
         <h3 className="ex-empty-title">没有找到符合条件的论文</h3>
         <p className="ex-empty-sub">
           {recoveries.length > 0
-            ? '当前条件组合下共 0 篇论文。点击下方任一建议可立即放宽对应限制：'
+            ? '试试放宽一个条件，括号内是可找到的记录数。'
             : '当前筛选下共 0 篇论文，可调整搜索词、放宽年份或重置全部条件。'}
         </p>
         {recoveries.length > 0 && (
@@ -219,7 +235,7 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
                 data-recovery-count={rec.count}
                 onClick={() => onApplyRecovery && onApplyRecovery(rec.patch)}
               >
-                <span>{rec.label}</span><span className="ex-recovery-count tnum">{`（+${rec.count.toLocaleString()} 篇）`}</span>
+                <span>{rec.label}</span><span className="ex-recovery-count tnum">{`（${rec.count.toLocaleString()} 条）`}</span>
               </button>
             ))}
           </div>
@@ -257,6 +273,7 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
     const hasNote = Boolean(userStore?.notes?.[paper.doi]?.trim())
     const isFocused = focusedIndex === i
 
+    const matchLabel = matchContext(paper, parsedQuery, scope, saved && userStore.notes[paper.doi])
     const authorPreview =
       paper.authorList.length <= 4
         ? paper.authors
@@ -287,9 +304,12 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
         {paper.is_ea && <span> · Early Access</span>}
         {!paper.is_tech && !paper.isAgenda && <span> · {formatDocTypeLabel(paper.doc_type)}</span>}
         {paper.topicShort && <span> · {paper.topicShort}</span>}
+        {matchLabel && <span className="ex-match"> · {matchLabel}</span>}
         {status !== 'unread' && (
           <span className="ex-status-text"> · {STATUS_LABELS[status]}</span>
         )}
+        {userStore.folders[paper.doi] && <span className="ex-status-text"> · {userStore.folders[paper.doi]}</span>}
+        {userStore.metrics[paper.doi] && <span className="ex-status-text"> · 有对比数据</span>}
         {hasNote && <span className="ex-status-text"> · 有笔记</span>}
       </span>
     )

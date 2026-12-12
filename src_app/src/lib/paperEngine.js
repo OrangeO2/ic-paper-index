@@ -7,6 +7,8 @@
 
 import { formatTitlePlainText, formatCitationTitle, isTitleMath } from './latexCore.js'
 
+import { equivalentRates, paperIdentifier, resolveTerm } from './icTerms.js'
+
 export const STORAGE_KEY = 'ieee_ssc_explorer_v1'
 
 // Restrained cool-neutral / slate topic labels (no rainbow pill spam)
@@ -310,7 +312,7 @@ const SPECIAL_LATIN_MAP = {
 const SPECIAL_LATIN_RE = /[ßøłđðþæœ]/g
 
 const IC_UNIT_PATTERN =
-  'nm|um|mm|cm|ghz|mhz|khz|thz|hz|mv|uv|nv|kv|mw|uw|nw|kw|ma|ua|na|dbm|dbc|db|fs|ps|ns|us|ms|gb\\/s|gbps|mb\\/s|mbps|kb\\/s|kbps|tb\\/s|tbps|gs\\/s|gsps|ms\\/s|msps|ks\\/s|ksps|fj|pj|nj|uj|w\\/mm|w\\/cm|tops|gops|ppm'
+  'nm|um|mm|cm|ghz|mhz|khz|thz|hz|mv|uv|nv|kv|mw|uw|nw|kw|ma|ua|na|dbm|dbc|db|fs|ps|ns|us|ms|gb\\/s|gbps|mb\\/s|mbps|kb\\/s|kbps|tb\\/s|tbps|ts\\/s|tsps|gs\\/s|gsps|ms\\/s|msps|ks\\/s|ksps|s\\/s|b\\/s|fj|pj|nj|uj|w\\/mm|w\\/cm|tops|gops|ppm'
 
 const NUM_UNIT_JOIN_RE = new RegExp(
   `(\\d(?:\\.\\d+)?)[\\s-]+(${IC_UNIT_PATTERN})(?![a-z])`,
@@ -321,7 +323,7 @@ const NUM_UNIT_TOKEN_RE = new RegExp(
   `^\\d+(?:\\.\\d+)?(${IC_UNIT_PATTERN}|w|v)$`
 )
 const QUERY_UNIT_WORD_RE = new RegExp(
-  `^(?:${IC_UNIT_PATTERN})$`,
+  `^(?:${IC_UNIT_PATTERN}|bits?|b|v|w)$`,
   'i'
 )
 
@@ -355,6 +357,7 @@ const NM_TO_UM_DISPLAY = {
 const UM_NODE_EQUIV_RE =
   /(?<![0-9])(0?\.(?:11|13|15|18|25|35|50?|60?|80?))um(?![a-z])/g
 
+const AUTO_VENUES = new Set(Object.values(VENUE_ALIAS_MAP).flat().filter(v => v !== 'mtt'))
 const SI_UNIT_TOKENS = new Set([
   'uw', 'mw', 'nw', 'kw',
   'ua', 'ma', 'na',
@@ -453,10 +456,20 @@ export function normalizeSearchText(input, withNodeEquiv = true) {
       .replace(/\bfin[\s-]+fet(s?)\b/g, 'finfet$1')
       .replace(/\bwi-fi\b/g, 'wifi')
       .replace(/\bser-des\b/g, 'serdes')
+      .replace(/\bsar[- ]+adc(s?)\b/g, 'sar adc$1')
+      .replace(/(\d)[\s-]+([vw])\b/g, '$1$2')
       .replace(NUM_UNIT_JOIN_RE, '$1$2')
   }
+  // Do not turn 10 Gb/s, 10 b/s or 10 bps into a converter resolution.
+  if (s.includes('b')) s = s.replace(/(\d)[\s-]*b(?:its?)?\b(?!\s*\/\s*s\b)/g, '$1bit')
   if (s.indexOf('ps') !== -1) {
     s = s.replace(NUM_RATE_FOLD_RE, '$1$2$3/s')
+  }
+  if (s.includes('.')) {
+    s = s.replace(/(\d+)\.(\d+)(?=[kmgt]?(?:hz|[bs]\/s)\b)/g, (_, whole, fraction) => {
+      const digits = fraction.replace(/0+$/, '')
+      return digits ? whole + '.' + digits : whole
+    })
   }
   if (withNodeEquiv && s.indexOf('um') !== -1) {
     s = s.replace(UM_NODE_EQUIV_RE, (_, num) => `${UM_TO_NM[num]}nm`)
@@ -530,6 +543,8 @@ function buildAtomHighlightPattern(atom) {
     return '(?:[Δδ∆]|delta)[\\s\\u202f\\-–—−]*(?:[Σσς∑]|sigma)|(?:[Σσς∑]|sigma)[\\s\\u202f\\-–—−]*(?:[Δδ∆]|delta)'
   }
 
+  if (atom.isResolution) return `(?<![\\d.])${escapeRegExp(norm.slice(0, -3))}[\\s\\-–—−]*b(?:its?)?\\b(?!\\s*\\/\\s*s\\b)`
+
   if (atom.isWildcard) {
     const stem = norm
     if (/^[a-z0-9.\-]+$/.test(stem)) {
@@ -549,14 +564,15 @@ function buildAtomHighlightPattern(atom) {
   if (atom.isNumUnit) {
     const mRate = norm.match(/^(\d+(?:\.\d+)?)(g|m|k|t)(b|s)\/s$/)
     if (mRate) {
-      return `(?<![0-9.])${escapeRegExp(mRate[1])}[\\s\\u202f\\-–—−]*${mRate[2]}${mRate[3]}(?:\\/s|ps)(?![a-zA-Z])`
+      return `(?<![0-9.])${escapeRegExp(mRate[1])}${mRate[1].includes('.') ? '0*' : '(?:\\.0+)?'}[\\s\\u202f\\-–—−]*${mRate[2]}${mRate[3]}(?:\\/s|ps)(?![a-zA-Z])`
     }
     const mUnit = norm.match(/^(\d+(?:\.\d+)?)([a-z/]+)$/)
     if (mUnit) {
       const unitPat = mUnit[2]
         .replace(/^u/, '[uμµ]')
         .replace(/\//g, '\\s*\\/\\s*')
-      return `(?<![0-9.])${escapeRegExp(mUnit[1])}[\\s\\u202f\\-–—−]*${unitPat}(?![a-zA-Z])`
+      const decimal = unitPat.endsWith('hz') ? (mUnit[1].includes('.') ? '0*' : '(?:\\.0+)?') : ''
+      return `(?<![0-9.])${escapeRegExp(mUnit[1])}${decimal}[\\s\\u202f\\-–—−]*${unitPat}(?![a-zA-Z])`
     }
   }
 
@@ -720,6 +736,7 @@ function makeTextAtom(raw, field, isPhrase) {
 
   const isSiUnit = !isPhrase && SI_UNIT_TOKENS.has(norm)
   const isShortAcronym = !isPhrase && !isSiUnit && ASCII_3_RE.test(norm)
+  const isResolution = /^\d+(?:\.\d+)?bit$/.test(norm)
   const isNumUnit = !isPhrase && NUM_UNIT_TOKEN_RE.test(norm)
   let nodeEquivNm = null
   if (useNodeEquiv && isNumUnit) {
@@ -734,6 +751,9 @@ function makeTextAtom(raw, field, isPhrase) {
   if (field === 'proc') {
     // Match a complete process label or its named parts. GAA and GaAs are distinct.
     re = new RegExp(`(?:^|\\n| / )${escapeRegExp(norm)}(?=$|\\n| / | )`)
+    wordRe = re
+  } else if (isResolution) {
+    re = new RegExp(`(?<![0-9.])${escapeRegExp(norm)}(?![a-z0-9])`)
     wordRe = re
   } else if (isSiUnit) {
     re = new RegExp(`(?<![a-z])${escapeRegExp(norm)}(?![a-z])`)
@@ -766,6 +786,7 @@ function makeTextAtom(raw, field, isPhrase) {
     isShortAcronym,
     isSiUnit,
     isNumUnit,
+    isResolution,
     nodeEquivNm,
     re,
     wordRe,
@@ -1084,7 +1105,7 @@ export function hydrateDB(db) {
  *   `venue:`/`v:`, `year:`/`y:` (`2025`, `2022-2026`, `>=2024`, `<=2010`), `topic:`, `tag:`, `proc:`
  * - Unit & compound coalescing: `65 nm` == `65nm` == `65-nm`, `delta sigma` == `ΔΣ`
  */
-export function parseQuery(raw, isRegex) {
+export function parseQuery(raw, isRegex, scope = 'all') {
   const text = raw === null || raw === undefined ? '' : String(raw)
   const trimmed = text.trim()
   const makeEmpty = () => ({
@@ -1095,6 +1116,7 @@ export function parseQuery(raw, isRegex) {
     regex: null,
     ast: null,
     positiveAtoms: [],
+    recognized: [],
     positivePhrase: null,
     highlightTerms: [],
     hiRegex: null,
@@ -1127,6 +1149,7 @@ export function parseQuery(raw, isRegex) {
     }
   }
 
+  const recognized = []
   const notices = []
   const addNotice = (msg) => {
     if (!notices.includes(msg)) notices.push(msg)
@@ -1222,14 +1245,14 @@ export function parseQuery(raw, isRegex) {
           addNotice(`无法识别的年份格式「${word}」，已按普通词搜索`)
           rawTokens.push({ type: 'atom', field: null, raw: word, isPhrase: false })
         } else {
-          rawTokens.push({ type: 'atom', field: mapped, raw: val, isPhrase: false })
+          rawTokens.push({ type: 'atom', field: mapped, raw: val, start, end: i })
         }
         continue
       }
     }
 
     if (word) {
-      rawTokens.push({ type: 'atom', field: null, raw: word, isPhrase: false })
+      rawTokens.push({ type: 'atom', field: null, raw: word, start, end: i })
     }
   }
 
@@ -1253,7 +1276,7 @@ export function parseQuery(raw, isRegex) {
     ) {
       const nxtFolded = foldBasicLatin(nxt.raw)
       if (/^\d+(?:\.\d+)?$/.test(cur.raw) && QUERY_UNIT_WORD_RE.test(nxtFolded)) {
-        tokens.push({ type: 'atom', field: cur.field, raw: `${cur.raw}${nxt.raw}`, isPhrase: false })
+        tokens.push({ type: 'atom', field: cur.field, raw: `${cur.raw}${nxt.raw}`, start: cur.start, end: nxt.end })
         t++
         continue
       }
@@ -1340,8 +1363,51 @@ export function parseQuery(raw, isRegex) {
     }
     if (tk.type === 'atom') {
       pos++
-      const atom = makeTextAtom(tk.raw, tk.field, tk.isPhrase)
-      return atom ? { op: 'atom', atom } : null
+      const make = (word, field = tk.field, phrase = tk.isPhrase) => {
+        const atom = makeTextAtom(word, field, phrase)
+        return atom ? { op: 'atom', atom } : null
+      }
+      const mark = label => recognized.push({ label, start: tk.start, end: tk.end })
+      const word = tk.raw
+      const field = tk.field || scope
+      if (!tk.isPhrase) {
+        if (field === 'all' || field === 'doi') {
+          const id = paperIdentifier(word)
+          if (id) {
+            mark(id.startsWith('10.') ? 'DOI' : 'IEEE 文档号 ' + id)
+            const node = make(id, 'doi')
+            if (/^\d+$/.test(id)) node.atom.ieeeDocument = true
+            return node
+          }
+        }
+        if (field === 'all') {
+          if (/^20\d\d(?:[-–—]20\d\d)?年?$/.test(word)) {
+            const year = word.replace(/年$/, '')
+            mark('年份 ' + year)
+            return make(year, 'year')
+          }
+          if (AUTO_VENUES.has(word.toLowerCase())) {
+            mark('来源 ' + word.toUpperCase())
+            return make(word, 'venue')
+          }
+          if (/^sar[-–‐‑]adcs?$/i.test(word)) {
+            return { op: 'and', items: [make('SAR'), make('ADC')] }
+          }
+        }
+        const term = resolveTerm(word, field)
+        if (term) {
+          mark((term.field === 'aff' ? '单位 ' : word + ' · ') + term.label)
+          const items = term.words.map(w => make(w, term.field || tk.field, w.includes(' ')))
+          return items.length === 1 ? items[0] : { op: 'or', items }
+        }
+      }
+      const node = make(word)
+      if (node?.atom.isNumUnit && (field === 'all' || field === 'title')) {
+        const rates = equivalentRates(node.atom.norm)
+        if (rates.length) return { op: 'or', items: [node, ...rates.map(rate => make(rate))] }
+      }
+      if (node?.atom.isResolution && !tk.isPhrase) mark(node.atom.norm.slice(0, -3) + ' bit')
+      return node
     }
     pos++
     return null
@@ -1406,6 +1472,7 @@ export function parseQuery(raw, isRegex) {
     }
   }
 
+  const simple = !/[()"“”|]|(?:^|\s)(?:OR|NOT|AND|-\S)/.test(trimmed)
   const parsed = {
     valid: true,
     empty: false,
@@ -1414,6 +1481,10 @@ export function parseQuery(raw, isRegex) {
     isRegex: false,
     regex: null,
     ast,
+    recognized: simple ? recognized.map(item => ({
+      ...item,
+      without: (trimmed.slice(0, item.start) + trimmed.slice(item.end)).trim().replace(/\s+/g, ' '),
+    })) : [],
     positiveAtoms,
     positivePhrase,
     highlightTerms: positiveAtoms.filter((a) => a.kind === 'text').map((a) => a.raw),
@@ -1468,7 +1539,8 @@ function matchAtom(paper, atom, defaultScope) {
   }
   const targetField = atom.field || defaultScope || 'all'
   if (targetField === 'doi') {
-    const key = atom.raw.toLowerCase().replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '')
+    const key = atom.norm
+    if (atom.ieeeDocument) return paper.arnumber === key
     return paper._doi.includes(key) || paper.related?.alias === key || paper.arnumber === key
   }
   if (targetField === 'proc') {
@@ -1488,29 +1560,46 @@ function matchAtom(paper, atom, defaultScope) {
   return matchAtomInText(atom, getHaystack(paper, targetField))
 }
 
-function evalAst(paper, node, defaultScope) {
+function evalAst(paper, node, defaultScope, note) {
   if (!node) return true
-  if (node.op === 'atom') return matchAtom(paper, node.atom, defaultScope)
-  if (node.op === 'not') return !evalAst(paper, node.item, defaultScope)
+  if (node.op === 'atom') {
+    const a = node.atom
+    return matchAtom(paper, a, defaultScope) || Boolean(note && !a.field && a.kind === 'text' && matchAtomInText(a, note))
+  }
+  if (node.op === 'not') return !evalAst(paper, node.item, defaultScope, note)
   if (node.op === 'and') {
     for (let i = 0; i < node.items.length; i++) {
-      if (!evalAst(paper, node.items[i], defaultScope)) return false
+      if (!evalAst(paper, node.items[i], defaultScope, note)) return false
     }
     return true
   }
   if (node.op === 'or') {
     for (let i = 0; i < node.items.length; i++) {
-      if (evalAst(paper, node.items[i], defaultScope)) return true
+      if (evalAst(paper, node.items[i], defaultScope, note)) return true
     }
     return false
   }
   return true
 }
 
-export function matchPaperQuery(paper, parsed, scope) {
+export function matchContext(paper, parsed, scope, note) {
+  if (scope !== 'all' || !parsed?.positiveAtoms.length) return ''
+  for (const atom of parsed.positiveAtoms) {
+    if (atom.kind !== 'text' || atom.isDoi || matchAtomInText(atom, paper._title)) continue
+    if (!atom.field && note && matchAtomInText(atom, normalizeSearchText(note))) return '笔记命中'
+    if (atom.field && atom.field !== 'tag') continue
+    if (matchAtomInText(atom, paper._subtags)) {
+      const label = paper.subtags.find(t => matchAtomInText(atom, normalizeSearchText(t)))
+      if (label) return '方向匹配 · ' + label
+    }
+  }
+  return ''
+}
+
+export function matchPaperQuery(paper, parsed, scope, note) {
   if (!parsed || parsed.empty || !parsed.valid) return true
   if (parsed.isRegex) return parsed.regex.test(getRawFieldForRegex(paper, scope))
-  return evalAst(paper, parsed.ast, scope || 'all')
+  return evalAst(paper, parsed.ast, scope || 'all', scope === 'all' && note ? normalizeSearchText(note) : '')
 }
 
 /**
@@ -1589,6 +1678,8 @@ export function createDefaultFilters() {
   return {
     tab: 'explore', // 'explore' | 'insights' | 'saved'
     query: '',
+    papers: [],
+    folder: '',
     scope: 'all', // 'all' | 'title' | 'authors' | 'aff' | 'doi'
     isRegex: false,
     venues: [], // [] = all; ['ISSCC'] / ['CICC'] / ['JSSC']
@@ -1688,7 +1779,7 @@ export function matchSavedFilter(paper, savedFilter, store) {
   if (savedFilter === 'reading') return st === 'reading'
   if (savedFilter === 'done') return st === 'done'
   if (savedFilter === 'noted') return hasNote
-  return starred || st !== 'unread' || hasNote
+  return starred || st !== 'unread' || hasNote || Boolean(store.folders?.[doi] || store.metrics?.[doi])
 }
 
 function buildSet(arr) {
@@ -1723,7 +1814,7 @@ function inRecordScope(paper, scope) {
 }
 
 export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) {
-  const pq = parsedQuery || parseQuery(filters.query, filters.isRegex)
+  const pq = parsedQuery || parseQuery(filters.query, filters.isRegex, filters.scope)
   const scope = filters.scope || 'all'
   const tab = filters.tab || 'explore'
   const yMin = filters.yearRange ? filters.yearRange[0] : 2000
@@ -1743,6 +1834,7 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
   const eaOnly = Boolean(filters.eaOnly)
   const savedTab = tab === 'saved'
   const savedFilter = filters.savedFilter || 'all'
+  const paperSet = filters.papers?.length ? new Set(filters.papers.map(id => id.toLowerCase())) : null
   const subtagMode = filters.subtagMode || 'or'
   const procMode = filters.procMode || 'or'
 
@@ -1780,10 +1872,12 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
   for (let i = 0; i < allRows.length; i++) {
     const p = allRows[i]
     if (!inRecordScope(p, filters.recordScope)) continue
+    if (paperSet && !paperSet.has(p._doi)) continue
+    if (savedTab && filters.folder && userStore.folders?.[p.doi] !== filters.folder) continue
     if (savedTab && !matchSavedFilter(p, savedFilter, userStore)) continue
     if (tab === 'tutorials' && p.sectionId !== 1) continue
     if (authorTarget && p.authorList.indexOf(authorTarget) === -1) continue
-    if (!matchPaperQuery(p, pq, scope)) continue
+    if (!matchPaperQuery(p, pq, scope, savedTab && userStore.notes?.[p.doi])) continue
 
     let fail = 0
     if (venueSet && !venueSet[p.venue]) fail |= F_VENUE
@@ -1863,7 +1957,7 @@ export function sortPapers(rows, sortBy, sortDir, parsedQuery = null, scope = 'a
     for (let i = 0; i < rows.length; i++) {
       scored[i] = { p: rows[i], s: scorePaperRelevance(rows[i], parsedQuery, scope) }
     }
-    scored.sort((a, b) => b.s - a.s || b.p.year - a.p.year || a.p.id - b.p.id)
+    scored.sort((a, b) => b.s - a.s || b.p.year - a.p.year || a.p.venueId - b.p.venueId || a.p.id - b.p.id)
     return scored.map((x) => x.p)
   }
   if (sortBy === 'year' && sortDir === 'desc') return rows
@@ -1889,13 +1983,13 @@ export function sortPapers(rows, sortBy, sortDir, parsedQuery = null, scope = 'a
     } else if (sortBy === 'topic') cmp = a.topicId - b.topicId
     else if (sortBy === 'pages') cmp = a.pageCount - b.pageCount
     if (cmp !== 0) return cmp * dir
-    return a.id - b.id
+    return a.venueId - b.venueId || a.id - b.id
   })
   return copy
 }
 
 function countMatchesFast(allRows, filters, userStore, parsedQuery) {
-  const pq = parsedQuery || parseQuery(filters.query, filters.isRegex)
+  const pq = parsedQuery || parseQuery(filters.query, filters.isRegex, filters.scope)
   const scope = filters.scope || 'all'
   const tab = filters.tab || 'explore'
   const yMin = filters.yearRange ? filters.yearRange[0] : 2000
@@ -1914,12 +2008,15 @@ function countMatchesFast(allRows, filters, userStore, parsedQuery) {
   const eaOnly = Boolean(filters.eaOnly)
   const savedTab = tab === 'saved'
   const savedFilter = filters.savedFilter || 'all'
+  const paperSet = filters.papers?.length ? new Set(filters.papers.map(id => id.toLowerCase())) : null
   const subtagMode = filters.subtagMode || 'or'
   const procMode = filters.procMode || 'or'
 
   let n = 0
   for (let i = 0; i < allRows.length; i++) {
     const p = allRows[i]
+    if (paperSet && !paperSet.has(p._doi)) continue
+    if (savedTab && filters.folder && userStore.folders?.[p.doi] !== filters.folder) continue
     if (savedTab && !matchSavedFilter(p, savedFilter, userStore)) continue
     if (!inRecordScope(p, filters.recordScope)) continue
     if (hideNonTech && !p.is_tech && !p.isAgenda) continue
@@ -1934,7 +2031,7 @@ function countMatchesFast(allRows, filters, userStore, parsedQuery) {
     if (affSet && !affSet[p.norm_aff]) continue
     if (subtagSet && !matchTagList(p.subtags, filters.subtags, subtagSet, subtagMode)) continue
     if (procSet && !matchTagList(p.process, filters.procs, procSet, procMode)) continue
-    if (!matchPaperQuery(p, pq, scope)) continue
+    if (!matchPaperQuery(p, pq, scope, savedTab && userStore.notes?.[p.doi])) continue
     n++
   }
   return n
@@ -1957,13 +2054,22 @@ export function computeZeroResultRecoveries(allRows, filters, userStore, parsedQ
     const nextF = { ...filters, ...patch }
     const pq = customPq !== undefined
       ? customPq
-      : patch.query !== undefined
-      ? parseQuery(patch.query, nextF.isRegex)
+      : patch.query !== undefined || patch.scope !== undefined
+      ? parseQuery(nextF.query, nextF.isRegex, nextF.scope)
       : parsedQuery
     const count = countMatchesFast(allRows, nextF, userStore, pq)
     if (count > 0) candidates.push({ id, label, count, patch })
   }
 
+  for (const item of parsedQuery?.recognized || []) {
+    if (item.without) tryCand('relax-' + item.start, '去掉「' + item.label + '」', { query: item.without })
+  }
+  if (filters.tab === 'saved' && filters.folder) {
+    tryCand('clear-folder', '查看所有文件夹', { folder: '' })
+  }
+  if (filters.papers?.length) {
+    tryCand('clear-list', '在全部题录中查找', { papers: [] })
+  }
   if (filters.recordScope && filters.recordScope !== 'all') {
     tryCand('all-records', '同时检索出版题录和会议议程', { recordScope: 'all' })
   }
@@ -2524,7 +2630,27 @@ export function createEmptyUserStore() {
     bookmarks: {},
     status: {},
     notes: {},
+    folders: {},
+    metrics: {},
+    searches: [],
   }
+}
+
+function localFields(obj) {
+  const folders = {}
+  const metrics = {}
+  for (const [key, value] of Object.entries(obj.folders || {})) {
+    if (typeof value === 'string' && value.trim()) folders[key] = value.trim()
+  }
+  for (const [key, values] of Object.entries(obj.metrics || {})) {
+    if (!values || typeof values !== 'object') continue
+    const valid = Object.entries(values).filter(([, v]) => typeof v === 'string' && v.trim())
+    if (valid.length) metrics[key] = Object.fromEntries(valid)
+  }
+  const searches = Array.isArray(obj.searches)
+    ? obj.searches.filter(s => typeof s?.hash === 'string' && s.hash.startsWith('#') && typeof s.name === 'string')
+    : []
+  return { folders, metrics, searches }
 }
 
 export function loadUserStore() {
@@ -2534,6 +2660,7 @@ export function loadUserStore() {
     if (!raw) return base
     const parsed = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object') return base
+    Object.assign(base, localFields(parsed))
     if (parsed.density === 'compact' || parsed.density === 'comfort') base.density = parsed.density
     if (typeof parsed.stripExpanded === 'boolean') base.stripExpanded = parsed.stripExpanded
     if (parsed.bookmarks && typeof parsed.bookmarks === 'object') {
@@ -2566,6 +2693,9 @@ export function saveUserStore(store) {
       bookmarks: store.bookmarks || {},
       status: store.status || {},
       notes: store.notes || {},
+      folders: store.folders,
+      metrics: store.metrics,
+      searches: store.searches,
     }))
     return true
   } catch {
@@ -2585,6 +2715,9 @@ export function exportUserBackup(store) {
     bookmarks: { ...(store.bookmarks || {}) },
     status: { ...(store.status || {}) },
     notes: { ...(store.notes || {}) },
+    folders: store.folders,
+    metrics: store.metrics,
+    searches: store.searches,
   }, null, 2)
 }
 
@@ -2610,11 +2743,11 @@ export function parseUserBackup(jsonText) {
       if (typeof v === 'string' && v.trim()) { notes[k] = v; cNt++ }
     }
   }
-  return { bookmarks, status, notes, counts: { bookmarks: cBm, status: cSt, notes: cNt } }
+  return { bookmarks, status, notes, ...localFields(obj), counts: { bookmarks: cBm, status: cSt, notes: cNt } }
 }
 
 export function getSavedStats(store) {
-  const all = new Set()
+  const all = new Set([...Object.keys(store?.folders || {}), ...Object.keys(store?.metrics || {})])
   let starred = 0, want = 0, reading = 0, done = 0, noted = 0
   for (const [k, v] of Object.entries(store?.bookmarks || {})) {
     if (v) { all.add(k); starred++ }
@@ -2646,6 +2779,7 @@ export function countActiveFilters(filters, totalVenues = 15) {
   if (filters.procs.length > 0) n += filters.procs.length
   if (filters.normAffs.length > 0) n += filters.normAffs.length
   if (filters.author) n++
+  if (filters.papers?.length || (filters.tab === 'saved' && filters.folder)) n++
   return n
 }
 
