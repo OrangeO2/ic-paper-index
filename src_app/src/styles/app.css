@@ -1703,3 +1703,97 @@ body {
     font-size: 17.5px;
   }
 }
+
+/* ==========================================================================
+ * Multi-Venue Sharded Matrix Pill Bar & Scrollable Breakdown
+ * ========================================================================== */
+
+.ex-venue-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #E5E7EB;
+  border-radius: 10px;
+  background: #FAFAFB;
+}
+
+.ex-venue-group-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ex-venue-group-lbl {
+  flex: 0 0 32px;
+  padding-top: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #6B7280;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.ex-venue-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1 1 auto;
+}
+
+.ex-venue-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #E5E7EB;
+  background: #FFFFFF;
+  color: #1F2937;
+  font-size: 12px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.ex-venue-pill:hover {
+  border-color: #9CA3AF;
+  background: #F3F4F6;
+}
+
+.ex-venue-pill.is-active {
+  border-color: #18181B;
+  background: #18181B;
+  color: #FFFFFF;
+}
+
+.ex-venue-pill.is-active .ex-count-mono {
+  color: #D1D5DB;
+}
+
+.ex-venue-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: 0 0 6px;
+}
+
+.ex-shard-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #BFDBFE;
+  background: #EFF6FF;
+  color: #1D4ED8;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.ex-mv-rows--scroll {
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+}

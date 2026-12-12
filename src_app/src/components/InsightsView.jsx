@@ -1,5 +1,9 @@
 import React, { useMemo, useState } from 'react'
 import {
+  VENUE_COLOR_FALLBACK,
+  formatVenueBreakdownNote,
+} from '../lib/paperEngine.js'
+import {
   BarChartDiagram,
   CaseMetricCard,
   CommitGrid,
@@ -7,21 +11,15 @@ import {
   SmartToggleSwitch,
 } from '../vendor_dakota/index.js'
 
-const VENUE_SERIES = [
-  { key: 'ISSCC', label: 'ISSCC', color: '#18181B' },
-  { key: 'CICC', label: 'CICC', color: '#71717A' },
-  { key: 'JSSC', label: 'JSSC', color: '#2563EB' },
-]
-
 /**
  * View 2 · 论文统计 (Stats Bento)
- * Powered directly by Dakota `#1869 CaseMetricCard`, `#3048 RangeNavigator`,
- * `#0693 CommitGrid` (14×27 heatmap), `#2861 BarChartDiagram`, and `#0941 SmartToggleSwitch`.
+ * Dynamically adapts to all loaded conference & journal venues.
  */
 export function InsightsView({
   analytics,
   brushByVenueYear,
   baseTotal,
+  db,
   filters,
   onChangeYearRange,
   onSelectHeatmapCell,
@@ -32,8 +30,24 @@ export function InsightsView({
   onJumpToExplore,
   activeFilterCount,
 }) {
+  const venues = db?.venues || []
+  const venueMetaList = db?.venueMeta || []
+  const venueMetaByCode = useMemo(
+    () => Object.fromEntries(venueMetaList.map((m) => [m.code, m])),
+    [venueMetaList]
+  )
+  const venueSeries = useMemo(
+    () =>
+      venues.map((code) => ({
+        key: code,
+        label: venueMetaByCode[code]?.label || code,
+        color: venueMetaByCode[code]?.color || VENUE_COLOR_FALLBACK[code] || '#18181B',
+      })),
+    [venues, venueMetaByCode]
+  )
+
   const [heatMode, setHeatMode] = useState('count') // 'count' | 'share'
-  const [venueBarMode, setVenueBarMode] = useState('grouped') // 'grouped' | 'stacked'
+  const [venueBarMode, setVenueBarMode] = useState('stacked') // 'stacked' | 'grouped'
   const [rankDim, setRankDim] = useState('aff') // 'aff' | 'author' | 'subtag' | 'proc'
   const [rankTopN, setRankTopN] = useState('15') // '15' | '30'
 
@@ -43,25 +57,47 @@ export function InsightsView({
   const recent3Pct = total > 0 ? `${((recent3Count / total) * 100).toFixed(1)}%` : '0%'
   const topAff = analytics.topNormAffs[0]
 
-  // Un-year-filtered brush series so RangeNavigator shows full 2000–2026 silhouette
+  const corpusTotal = db?.meta?.total || baseTotal
+  const corpusTech = db?.meta?.technicalTotal || baseTotal
+  const nonTechTotal = Math.max(0, corpusTotal - corpusTech)
+
   const brushSeries = useMemo(
-    () => years.map((_, i) => brushByVenueYear.ISSCC[i] + brushByVenueYear.CICC[i] + brushByVenueYear.JSSC[i]),
-    [years, brushByVenueYear]
+    () =>
+      years.map((_, i) => {
+        let s = 0
+        for (let v = 0; v < venues.length; v++) {
+          const arr = brushByVenueYear?.[venues[v]]
+          if (arr) s += arr[i] || 0
+        }
+        return s
+      }),
+    [years, venues, brushByVenueYear]
   )
 
   const brushBreakdown = useMemo(
     () =>
-      years.map((y, i) => ({
-        year: y,
-        isscc: brushByVenueYear.ISSCC[i],
-        cicc: brushByVenueYear.CICC[i],
-        jssc: brushByVenueYear.JSSC[i],
-        note: y === 2016 ? 'CICC 2016 未举办 (0)' : undefined,
-      })),
-    [years, brushByVenueYear]
+      years.map((y, i) => {
+        const items = []
+        for (let v = 0; v < venues.length; v++) {
+          const code = venues[v]
+          const val = brushByVenueYear?.[code]?.[i] || 0
+          if (val > 0) items.push({ label: code, value: val })
+        }
+        items.sort((a, b) => b.value - a.value)
+        const notes = []
+        if (y === 2016) notes.push('CICC 2016 未举办')
+        if (y === 2020 && venueMetaByCode.ESSERC) notes.push('ESSCIRC 2020 停办')
+        if (y === 2022 && venueMetaByCode.VLSI) notes.push('VLSI 两会合并')
+        return {
+          year: y,
+          items: items.slice(0, 6),
+          note: notes.length ? notes.join(' · ') : undefined,
+        }
+      }),
+    [years, venues, brushByVenueYear, venueMetaByCode]
   )
 
-  // 14 × 27 Topic × Year rows for #0693 CommitGrid
+  // Dynamic Topics × 27 Years rows for #0693 CommitGrid
   const heatmapRows = useMemo(
     () =>
       topics.map((t) => ({
@@ -74,22 +110,32 @@ export function InsightsView({
     [topics]
   )
 
-  // Three-venue yearly bar data for #2861 BarChartDiagram (vertical)
+  // Multi-venue yearly bar data for #2861 BarChartDiagram (vertical)
   const venueYearData = useMemo(
     () =>
-      years.map((y, i) => ({
-        label: String(y),
-        fullLabel: y === 2016 ? '2016（CICC 未举办）' : `${y} 年`,
-        year: y,
-        ISSCC: byVenueYear.ISSCC[i],
-        CICC: byVenueYear.CICC[i],
-        JSSC: byVenueYear.JSSC[i],
-        note: y === 2016 ? 'CICC 2016 未举办 (0)' : undefined,
-      })),
-    [years, byVenueYear]
+      years.map((y, i) => {
+        const row = {
+          label: String(y),
+          fullLabel: y === 2016 ? '2016（CICC 未举办）' : `${y} 年`,
+          year: y,
+        }
+        for (let v = 0; v < venues.length; v++) {
+          const code = venues[v]
+          row[code] = byVenueYear?.[code]?.[i] || 0
+        }
+        if (y === 2016) row.note = 'CICC 2016 未举办'
+        else if (y === 2020 && venueMetaByCode.ESSERC) row.note = 'ESSCIRC 2020 停办'
+        return row
+      }),
+    [years, venues, byVenueYear, venueMetaByCode]
   )
 
-  // Multi-dimensional ranking data for #2861 BarChartDiagram (horizontal)
+  // Only show series with > 0 hits in current filter so bar chart stays clean
+  const activeVenueSeries = useMemo(() => {
+    const active = venueSeries.filter((s) => (byVenue?.[s.key] || 0) > 0)
+    return active.length > 0 ? active : venueSeries
+  }, [venueSeries, byVenue])
+
   const rankCap = rankTopN === '30' ? 30 : 15
   const rankData = useMemo(() => {
     const src =
@@ -104,35 +150,38 @@ export function InsightsView({
       label: item.name,
       fullLabel: item.name,
       value: item.total,
-      isscc: item.isscc,
-      cicc: item.cicc,
-      jssc: item.jssc,
-      note: `ISSCC ${item.isscc} · CICC ${item.cicc} · JSSC ${item.jssc}`,
+      note: formatVenueBreakdownNote(item.byVenue, venues, 4),
     }))
-  }, [analytics, rankDim, rankCap])
+  }, [analytics, rankDim, rankCap, venues])
 
   const activeYearSingle =
     filters.yearRange[0] === filters.yearRange[1] ? filters.yearRange[0] : null
 
-  const venueBreakdownList = [
-    { name: 'IEEE J. Solid-State Circuits', code: 'JSSC', val: byVenue.JSSC, color: '#2563EB' },
-    { name: 'IEEE ISSCC', code: 'ISSCC', val: byVenue.ISSCC, color: '#18181B' },
-    { name: 'IEEE CICC', code: 'CICC', val: byVenue.CICC, color: '#71717A' },
-  ]
+  const venueBreakdownList = useMemo(() => {
+    return venues
+      .map((code) => ({
+        name: venueMetaByCode[code]?.label || code,
+        fullName: venueMetaByCode[code]?.fullName || code,
+        code,
+        val: byVenue?.[code] || 0,
+        color: venueMetaByCode[code]?.color || VENUE_COLOR_FALLBACK[code] || '#18181B',
+      }))
+      .sort((a, b) => b.val - a.val)
+  }, [venues, venueMetaByCode, byVenue])
 
   const leftHeroSlot = (
     <div className="ex-mini-venue-box" data-testid="stats-left-panel">
       <div className="ex-mv-head">
-        <span className="ex-mv-title">各刊篇数</span>
+        <span className="ex-mv-title">各刊篇数（{venues.length} 刊）</span>
         <span className="ex-mv-sub">
           {filters.yearRange[0]}–{filters.yearRange[1]}
         </span>
       </div>
-      <div className="ex-mv-rows">
+      <div className="ex-mv-rows ex-mv-rows--scroll">
         {venueBreakdownList.map((v) => {
           const pct = total > 0 ? (v.val / total) * 100 : 0
           return (
-            <div key={v.code} className="ex-mv-row">
+            <div key={v.code} className="ex-mv-row" title={v.fullName}>
               <div className="ex-mv-meta">
                 <span className="ex-mv-name">{v.name}</span>
                 <span className="ex-mv-val">
@@ -150,7 +199,7 @@ export function InsightsView({
         })}
       </div>
       <div className="ex-mv-foot">
-        <span>注：2016 年 CICC 未举办</span>
+        <span>注：2016 CICC 未办 · 2020 ESSCIRC 停办</span>
         {activeFilterCount > 0 && (
           <button type="button" className="ex-link-btn" onClick={onResetFilters}>
             重置
@@ -180,8 +229,8 @@ export function InsightsView({
         }
         description={
           filters.hideNonTech
-            ? '默认已隐藏 452 条社论、勘误与评论，可在论文页开启显示全部 17,923 条。'
-            : '当前已包含全部 17,923 条记录（含 452 条社论、勘误、评论与撤稿声明）。'
+            ? `默认隐藏 ${nonTechTotal.toLocaleString()} 条非技术及重复题录。论文页可切换到全部 ${corpusTotal.toLocaleString()} 条。`
+            : `全库共 ${corpusTotal.toLocaleString()} 条记录，含 ${nonTechTotal.toLocaleString()} 条非技术及重复题录。`
         }
         resultBadge=""
         metricValue={total.toLocaleString()}
@@ -327,7 +376,7 @@ export function InsightsView({
           <div className="ex-bento-body-grow">
             <BarChartDiagram
               data={venueYearData}
-              series={VENUE_SERIES}
+              series={activeVenueSeries}
               orientation="vertical"
               mode={venueBarMode}
               height={390}

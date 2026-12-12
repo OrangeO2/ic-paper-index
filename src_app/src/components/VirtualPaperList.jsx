@@ -276,7 +276,9 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
             {' · '}
           </>
         )}
-        <cite className="ex-venue-cite">{formatVenueAbbr(paper.venue)}</cite>
+        <cite className="ex-venue-cite">{formatVenueAbbr(paper.venue, paper.year)}</cite>
+        {paper.volume && !/\bvol\./i.test(paper.pages) && <span> · vol. {paper.volume}</span>}
+        {paper.issue && <span> · no. {paper.issue}</span>}
         {paper.section === 'tutorial' && (
           <span> · {formatVolTypeLabel(paper.vol_type) || '会议短课'}</span>
         )}
@@ -306,9 +308,9 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
             <div className="ex-inline-lbl">全部作者</div>
             <div className="ex-tag-list">
               {paper.authorList.length > 0 ? (
-                paper.authorList.map((au) => (
+                paper.authorList.map((au, i) => (
                   <button
-                    key={au}
+                    key={i}
                     type="button"
                     className="ex-plain-tag"
                     onClick={(e) => { e.stopPropagation(); onFilterAuthor(au) }}
@@ -384,15 +386,15 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
 
         <div className="ex-inline-actions">
           <span className="ex-mono-meta" style={{ fontSize: 11.5, color: '#4B5563' }}>
-            DOI: {paper.doi || '—'}
+            {paper.isIeeeDocId ? `IEEE 文档号 ${paper.arnumber}` : paper.hasDoi ? `DOI ${paper.doi}` : paper.doi}
           </span>
           {paper.doi && (
             <button
               type="button"
               className="ex-btn-sm"
-              onClick={(e) => { e.stopPropagation(); onCopyDOI(paper.doi) }}
+              onClick={(e) => { e.stopPropagation(); onCopyDOI(paper) }}
             >
-              复制 DOI
+              {paper.hasDoi ? '复制 DOI' : paper.isIeeeDocId ? '复制 IEEE 链接' : '复制题录链接'}
             </button>
           )}
           <button

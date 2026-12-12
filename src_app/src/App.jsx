@@ -11,6 +11,7 @@ import { InsightsView } from './components/InsightsView.jsx'
 import { ShortcutsModal } from './components/ShortcutsModal.jsx'
 import { VirtualPaperList } from './components/VirtualPaperList.jsx'
 import {
+  JOURNAL_VENUES,
   QUICK_PRESETS,
   SEARCH_SCOPES,
   SORT_OPTIONS,
@@ -21,14 +22,18 @@ import {
   computeZeroResultRecoveries,
   countActiveFilters,
   createDefaultFilters,
+  createHydrationContext,
   downloadBlob,
   escapeBibTeX,
   exportUserBackup,
   formatDocTypeLabel,
+  formatVenueBreakdownNote,
   formatVolTypeLabel,
   getSavedStats,
   hydrateDB,
+  hydrateShard,
   isPresetActive,
+  loadShardScript,
   loadUserStore,
   makeTimestampSlug,
   paperToBibTeX,
@@ -59,17 +64,32 @@ import {
 } from './vendor_dakota/index.js'
 
 const PRESET_NON_ALL = QUICK_PRESETS.filter((p) => p.kind !== 'reset')
-const ALL_VENUES = ['ISSCC', 'CICC', 'JSSC']
 const NON_TECH_TOPIC = '编辑部/索引/更正/评论'
 const YEARS_2000_2026 = Array.from({ length: 27 }, (_, i) => 2000 + i)
 const SEARCH_PHRASES = [
   '(buck OR boost) 28nm',
+  'doherty PA venue:TMTT',
+  '(GAA OR CFET) venue:VLSI',
   'delta-sigma ADC',
   'author:Makinwa year:2020-2026',
-  '65nm active rectifier',
   'aff:KAIST proc:28nm',
 ]
 const EXCLUDED_AFF_COMBO = new Set(['', '未获取', '无署名（编辑部）'])
+
+const VENUE_GROUP_DEFS = [
+  { id: 'ALL', label: '全部', match: () => true },
+  { id: 'CONF', label: '会议', match: (m) => m.group === 'conference' },
+  { id: 'JOUR', label: '期刊', match: (m) => m.group === 'journal' },
+  { id: 'SSCS', label: '固态电路', match: (m) => ['ISSCC', 'CICC', 'VLSI', 'VLSI-C', 'VLSI-T', 'ESSERC', 'A-SSCC', 'JSSC', 'OJ-SSCS'].includes(m.code) },
+  { id: 'VLSI', label: 'VLSI 系列', match: (m) => ['VLSI', 'VLSI-C', 'VLSI-T'].includes(m.code) },
+  { id: 'RFMW', label: '射频 / 微波', match: (m) => ['RFIC', 'TMTT', 'MWCL', 'JMW'].includes(m.code) },
+  { id: 'CAS', label: '电路与系统', match: (m) => ['TCAS-I', 'TCAS-II'].includes(m.code) },
+]
+
+function sortMergedRows(rows) {
+  rows.sort((a, b) => (b.year - a.year) || (a.venueId - b.venueId) || (a.sectionId - b.sectionId) || (a.id - b.id))
+  return rows
+}
 
 function readInitialRoute() {
   try {
@@ -84,14 +104,121 @@ function readInitialRoute() {
 }
 
 export default function App() {
-  const db = typeof window !== 'undefined' ? window.PAPERS_DB : null
-  const { allRows, hydrateMs } = useMemo(() => {
-    if (!db) return { allRows: [], hydrateMs: 0 }
-    const t0 = typeof performance !== 'undefined' ? performance.now() : 0
-    const hydrated = hydrateDB(db)
-    const t1 = typeof performance !== 'undefined' ? performance.now() : 0
-    return { allRows: hydrated, hydrateMs: +(t1 - t0).toFixed(2) }
-  }, [db])
+  const manifest = typeof window !== 'undefined' ? window.PAPERS_MANIFEST : null
+  const legacyDb = typeof window !== 'undefined' ? window.PAPERS_DB : null
+  const hasSource = Boolean(manifest || legacyDb)
+
+  const [dbState, setDbState] = useState(() => {
+    if (manifest) {
+      const ctx = createHydrationContext(manifest)
+      return {
+        db: { ...manifest, normAffs: ctx.normAffs },
+        allRows: [],
+        hydrateMs: 0,
+        shardsLoaded: 0,
+        shardsTotal: (manifest.shards || []).length,
+        shardErrors: [],
+      }
+    }
+    if (legacyDb) {
+      const t0 = typeof performance !== 'undefined' ? performance.now() : 0
+      const hydrated = hydrateDB(legacyDb)
+      const t1 = typeof performance !== 'undefined' ? performance.now() : 0
+      return {
+        db: legacyDb,
+        allRows: hydrated,
+        hydrateMs: +(t1 - t0).toFixed(2),
+        shardsLoaded: 1,
+        shardsTotal: 1,
+        shardErrors: [],
+      }
+    }
+    return {
+      db: null,
+      allRows: [],
+      hydrateMs: 0,
+      shardsLoaded: 0,
+      shardsTotal: 0,
+      shardErrors: [],
+    }
+  })
+
+  // Progressively load all per-venue JS shards (`data/venues/*.js`) via classic `<script>` tags
+  useEffect(() => {
+    if (!manifest || !Array.isArray(manifest.shards) || manifest.shards.length === 0) return
+    let cancelled = false
+    const ctx = createHydrationContext(manifest)
+    const shards = manifest.shards.slice().sort((a, b) => (a.priority || 99) - (b.priority || 99))
+    const accumulated = []
+    let loaded = 0
+    let totalHydrateMs = 0
+    const errors = []
+
+    const flush = (finalFlush) => {
+      if (cancelled) return
+      const snapshot = sortMergedRows(accumulated.slice())
+      setDbState({
+        db: { ...manifest, normAffs: ctx.normAffs.slice() },
+        allRows: snapshot,
+        hydrateMs: +totalHydrateMs.toFixed(2),
+        shardsLoaded: loaded,
+        shardsTotal: shards.length,
+        shardErrors: errors.slice(),
+        ready: finalFlush,
+      })
+    }
+
+    const CONCURRENCY = 4
+    let cursor = 0
+    async function worker() {
+      while (cursor < shards.length && !cancelled) {
+        const meta = shards[cursor++]
+        try {
+          const shardPayload = await loadShardScript(meta)
+          if (cancelled) return
+          if (shardPayload?.venue !== meta.venue || shardPayload?.rows?.length !== meta.count) {
+            throw new Error(`题录数据不完整 ${meta.id}`)
+          }
+          const t0 = typeof performance !== 'undefined' ? performance.now() : 0
+          const rows = hydrateShard(shardPayload, ctx)
+          const t1 = typeof performance !== 'undefined' ? performance.now() : 0
+          totalHydrateMs += t1 - t0
+          for (let i = 0; i < rows.length; i++) accumulated.push(rows[i])
+        } catch (err) {
+          errors.push(meta.id)
+        }
+        loaded++
+        if (loaded === 3 || loaded % 4 === 0 || loaded === shards.length) {
+          flush(loaded === shards.length)
+        }
+      }
+    }
+
+    const workers = Array.from({ length: Math.min(CONCURRENCY, shards.length) }, () => worker())
+    Promise.all(workers).then(() => {
+      if (!cancelled) flush(true)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [manifest])
+
+  const { db, allRows, hydrateMs, shardsLoaded, shardsTotal, shardErrors } = dbState
+  const isLoadingShards = shardsTotal > 0 && shardsLoaded < shardsTotal
+  const incomplete = shardErrors.length > 0
+  const allVenues = useMemo(() => (db?.venues ? db.venues : []), [db])
+  const venueMetaList = useMemo(() => {
+    if (db?.venueMeta && db.venueMeta.length) return db.venueMeta
+    return allVenues.map((code) => ({
+      code,
+      label: code,
+      group: JOURNAL_VENUES.has(code) ? 'journal' : 'conference',
+    }))
+  }, [db, allVenues])
+  const venueMetaByCode = useMemo(
+    () => Object.fromEntries(venueMetaList.map((m) => [m.code, m])),
+    [venueMetaList]
+  )
 
   const [filters, setFilters] = useState(() => {
     const init = readInitialRoute()
@@ -127,8 +254,9 @@ export default function App() {
   }, [])
 
   // Persist user preferences, bookmarks, status, and notes to localStorage
+  const [saveFailed, setSaveFailed] = useState(false)
   useEffect(() => {
-    saveUserStore(userStore)
+    setSaveFailed(!saveUserStore(userStore))
   }, [userStore])
 
   // Keep numeric year inputs synced when brush updates filters.yearRange
@@ -215,11 +343,21 @@ export default function App() {
   }, [queryResult.rows, db])
 
   const savedStats = useMemo(() => getSavedStats(userStore), [userStore])
-  const activeFilterCount = useMemo(() => countActiveFilters(filters), [filters])
+  const activeFilterCount = useMemo(
+    () => countActiveFilters(filters, allVenues.length || 15),
+    [filters, allVenues.length]
+  )
 
-  const baseTotal = filters.hideNonTech
-    ? (db?.meta?.technicalTotal ?? 17471)
-    : (db?.meta?.total ?? 17923)
+  const baseTotal = useMemo(() => {
+    if (isLoadingShards || incomplete) {
+      return filters.hideNonTech
+        ? allRows.reduce((acc, r) => acc + (r.is_tech ? 1 : 0), 0)
+        : allRows.length
+    }
+    return filters.hideNonTech
+      ? (db?.meta?.technicalTotal ?? allRows.length)
+      : (db?.meta?.total ?? allRows.length)
+  }, [isLoadingShards, incomplete, filters.hideNonTech, allRows, db])
 
   // Keep drawer index in sync with current sortedRows
   const drawerIndex = useMemo(() => {
@@ -230,7 +368,7 @@ export default function App() {
   const drawerPaper = useMemo(() => {
     if (drawerPaperId === null) return null
     if (drawerIndex >= 0) return sortedRows[drawerIndex]
-    return allRows[drawerPaperId] || null
+    return allRows.find((p) => p.id === drawerPaperId) || null
   }, [drawerPaperId, drawerIndex, sortedRows, allRows])
 
   // Expose lightweight read-only diagnostic handle for QA & verification
@@ -318,13 +456,19 @@ export default function App() {
     setFocusedIndex(-1)
   }, [])
 
-  const toggleVenue = useCallback((val) => {
-    if (val === 'MULTI') return
+  const toggleVenueGroup = useCallback((groupId) => {
+    if (groupId === 'CUSTOM') return
+    const def = VENUE_GROUP_DEFS.find((g) => g.id === groupId)
+    if (!def || groupId === 'ALL') {
+      setFilters((prev) => ({ ...prev, venues: [] }))
+      return
+    }
+    const picked = venueMetaList.filter((m) => def.match(m)).map((m) => m.code)
     setFilters((prev) => ({
       ...prev,
-      venues: val === 'ALL' ? [] : [val],
+      venues: picked.length === 0 || picked.length === allVenues.length ? [] : picked,
     }))
-  }, [])
+  }, [venueMetaList, allVenues.length])
 
   const toggleMultiVenue = useCallback((venueCode) => {
     setFilters((prev) => {
@@ -332,14 +476,14 @@ export default function App() {
       const rawNext = has
         ? prev.venues.filter((x) => x !== venueCode)
         : [...prev.venues, venueCode]
-      const ordered = ALL_VENUES.filter((v) => rawNext.includes(v))
-      // Selecting all 3 venues equals no restriction ("全部")
+      const ordered = allVenues.filter((v) => rawNext.includes(v))
+      // Selecting all venues equals no restriction ("全部")
       return {
         ...prev,
-        venues: ordered.length === ALL_VENUES.length ? [] : ordered,
+        venues: ordered.length === allVenues.length ? [] : ordered,
       }
     })
-  }, [])
+  }, [allVenues])
 
   const toggleTopic = useCallback((topicName) => {
     const turningOnNonTech =
@@ -357,7 +501,7 @@ export default function App() {
         hideNonTech: !has && topicName === NON_TECH_TOPIC && prev.hideNonTech ? false : prev.hideNonTech,
       }
     })
-    if (turningOnNonTech) showToast('已自动显示社论与勘误条目')
+    if (turningOnNonTech) showToast('已自动显示非技术与重复题录')
   }, [filters.topics, filters.hideNonTech, showToast])
 
   const toggleDocType = useCallback((dt) => {
@@ -377,7 +521,7 @@ export default function App() {
         eaOnly: picksTutorial && prev.eaOnly ? false : prev.eaOnly,
       }
     })
-    if (autoShowNonTech) showToast('已自动显示社论与勘误条目')
+    if (autoShowNonTech) showToast('已自动显示非技术与重复题录')
     else if (autoClearEa) showToast('已自动取消 Early Access 限制')
   }, [db, filters.docTypes, filters.hideNonTech, filters.eaOnly, showToast])
 
@@ -490,7 +634,7 @@ export default function App() {
         hideNonTech: !has && topic === NON_TECH_TOPIC && prev.hideNonTech ? false : prev.hideNonTech,
       }
     })
-    if (turningOnNonTech) showToast('已自动显示社论与勘误条目')
+    if (turningOnNonTech) showToast('已自动显示非技术与重复题录')
   }, [filters.topics, filters.hideNonTech, showToast])
 
   const filterBySubtag = useCallback((st) => {
@@ -538,12 +682,12 @@ export default function App() {
             hideNonTech: topicId === NON_TECH_TOPIC && prev.hideNonTech ? false : prev.hideNonTech,
           }
     })
-    if (autoShowNonTech) showToast('已自动显示社论与勘误条目')
+    if (autoShowNonTech) showToast('已自动显示非技术与重复题录')
   }, [filters.hideNonTech, filters.topics, filters.yearRange, showToast])
 
   const handleSelectVenueYear = useCallback((year, venueKey) => {
     setFilters((prev) => {
-      const vValid = venueKey === 'ISSCC' || venueKey === 'CICC' || venueKey === 'JSSC'
+      const vValid = allVenues.includes(venueKey)
       const same =
         prev.yearRange[0] === year &&
         prev.yearRange[1] === year &&
@@ -555,7 +699,7 @@ export default function App() {
         venues: vValid ? [venueKey] : prev.venues,
       }
     })
-  }, [])
+  }, [allVenues])
 
   const handleSelectRankItem = useCallback((dim, label) => {
     if (dim === 'aff') filterByAff(label)
@@ -569,10 +713,15 @@ export default function App() {
   const getExportTarget = useCallback(() => {
     if (selectedIds.size > 0) {
       const picked = sortedRows.filter((p) => selectedIds.has(p.id))
-      if (picked.length > 0) return { rows: picked, tag: `selected_${picked.length}` }
+      if (picked.length < selectedIds.size) {
+        const visible = new Set(picked.map((p) => p.id))
+        picked.push(...allRows.filter((p) => selectedIds.has(p.id) && !visible.has(p.id)))
+      }
+      return { rows: picked, tag: `selected_${picked.length}` }
     }
-    return { rows: sortedRows, tag: `${filters.tab}_${sortedRows.length}` }
-  }, [selectedIds, sortedRows, filters.tab])
+    const prefix = isLoadingShards || incomplete ? 'partial_' : ''
+    return { rows: sortedRows, tag: `${prefix}${filters.tab}_${sortedRows.length}` }
+  }, [selectedIds, allRows, sortedRows, filters.tab, isLoadingShards, incomplete])
 
   const handleExportCSV = useCallback(() => {
     const { rows, tag } = getExportTarget()
@@ -629,7 +778,7 @@ export default function App() {
   }, [showToast])
 
   const handleBatchBookmark = useCallback(() => {
-    const targets = sortedRows.filter((p) => selectedIds.has(p.id) && p.doi)
+    const targets = allRows.filter((p) => selectedIds.has(p.id) && p.doi)
     if (!targets.length) return
     setUserStore((prev) => {
       const nextBm = { ...prev.bookmarks }
@@ -637,7 +786,7 @@ export default function App() {
       return { ...prev, bookmarks: nextBm }
     })
     showToast(`已批量收藏 ${targets.length} 篇论文`)
-  }, [sortedRows, selectedIds, showToast])
+  }, [allRows, selectedIds, showToast])
 
   /* ---------- Global Keyboard Shortcuts ---------- */
   useEffect(() => {
@@ -723,7 +872,17 @@ export default function App() {
   const facets = queryResult.facets
 
   const heroStats = useMemo(() => {
-    const mv = facets?.matchedVenueCounts || { ISSCC: 0, CICC: 0, JSSC: 0 }
+    const mv = facets?.matchedVenueCounts || {}
+    let confTotal = 0
+    let jourTotal = 0
+    let activeVenuesCount = 0
+    for (let i = 0; i < venueMetaList.length; i++) {
+      const m = venueMetaList[i]
+      const c = mv[m.code] || 0
+      if (c > 0) activeVenuesCount++
+      if (m.group === 'journal') jourTotal += c
+      else confTotal += c
+    }
     const hasFilter = activeFilterCount > 0
     const primaryLabel =
       filters.tab === 'saved'
@@ -731,11 +890,11 @@ export default function App() {
         : hasFilter ? '筛选结果' : '全部论文'
     return [
       { value: sortedRows.length, label: primaryLabel },
-      { value: mv.ISSCC, label: 'ISSCC' },
-      { value: mv.CICC, label: 'CICC' },
-      { value: mv.JSSC, label: 'JSSC' },
+      { value: confTotal, label: '会议论文' },
+      { value: jourTotal, label: '期刊论文' },
+      { value: activeVenuesCount, label: '命中刊物' },
     ]
-  }, [sortedRows.length, facets, filters.tab, activeFilterCount])
+  }, [sortedRows.length, facets, venueMetaList, filters.tab, activeFilterCount])
 
   const dockItems = useMemo(
     () => [
@@ -851,21 +1010,39 @@ export default function App() {
   // Compact strip series & ranking data
   const stripBrushSeries = useMemo(() => {
     if (!facets) return YEARS_2000_2026.map(() => 0)
-    const b = facets.brushByVenueYear
-    return YEARS_2000_2026.map((_, i) => b.ISSCC[i] + b.CICC[i] + b.JSSC[i])
-  }, [facets])
+    const b = facets.brushByVenueYear || {}
+    return YEARS_2000_2026.map((_, i) => {
+      let s = 0
+      for (let v = 0; v < allVenues.length; v++) {
+        const arr = b[allVenues[v]]
+        if (arr) s += arr[i] || 0
+      }
+      return s
+    })
+  }, [facets, allVenues])
 
   const stripBrushBreakdown = useMemo(() => {
     if (!facets) return []
-    const b = facets.brushByVenueYear
-    return YEARS_2000_2026.map((y, i) => ({
-      year: y,
-      isscc: b.ISSCC[i],
-      cicc: b.CICC[i],
-      jssc: b.JSSC[i],
-      note: y === 2016 ? 'CICC 2016 未举办 (0)' : undefined,
-    }))
-  }, [facets])
+    const b = facets.brushByVenueYear || {}
+    return YEARS_2000_2026.map((y, i) => {
+      const items = []
+      for (let v = 0; v < allVenues.length; v++) {
+        const code = allVenues[v]
+        const val = b[code]?.[i] || 0
+        if (val > 0) items.push({ label: code, value: val })
+      }
+      items.sort((a, b2) => b2.value - a.value)
+      const notes = []
+      if (y === 2016) notes.push('CICC 2016 未举办')
+      if (y === 2020 && venueMetaByCode.ESSERC) notes.push('ESSCIRC 2020 停办')
+      if (y === 2022 && venueMetaByCode.VLSI) notes.push('VLSI 两会合并')
+      return {
+        year: y,
+        items: items.slice(0, 6),
+        note: notes.length ? notes.join(' · ') : undefined,
+      }
+    })
+  }, [facets, allVenues, venueMetaByCode])
 
   const stripBarData = useMemo(() => {
     if (!analytics) return []
@@ -878,7 +1055,7 @@ export default function App() {
           fullLabel: t.name,
           rawKey: t.name,
           value: t.total,
-          note: `ISSCC ${t.isscc} · CICC ${t.cicc} · JSSC ${t.jssc}`,
+          note: formatVenueBreakdownNote(t.byVenue, allVenues, 4),
         }))
     }
     return analytics.topNormAffs.slice(0, 7).map((a) => ({
@@ -886,9 +1063,9 @@ export default function App() {
       fullLabel: a.name,
       rawKey: a.name,
       value: a.total,
-      note: `ISSCC ${a.isscc} · CICC ${a.cicc} · JSSC ${a.jssc}`,
+      note: formatVenueBreakdownNote(a.byVenue, allVenues, 4),
     }))
-  }, [analytics, stripChartDim])
+  }, [analytics, stripChartDim, allVenues])
 
   // Active dismissible filter chips
   const activeChips = useMemo(() => {
@@ -918,7 +1095,7 @@ export default function App() {
     if (!filters.hideNonTech) {
       chips.push({
         key: 'nontech',
-        label: '含社论与勘误',
+        label: '含非技术与重复项',
         onRemove: () => setFilters((p) => ({ ...p, hideNonTech: true })),
       })
     }
@@ -989,14 +1166,15 @@ export default function App() {
   }, [filters])
 
   // Graceful missing database screen
-  if (!db) {
+  if (!hasSource || !db) {
     return (
       <div className="ex-app" style={{ padding: 48, textAlign: 'center' }}>
         <h1 style={{ fontFamily: 'var(--font-serif)', fontWeight: 500 }}>
-          未检测到离线数据库 papers_data.js
+          未检测到离线数据库清单 data/manifest.js
         </h1>
         <p style={{ color: '#6B7280' }}>
-          请确认 <code>./data/papers_data.js</code> 与 <code>index.html</code> 位于同一目录结构下。
+          请确认 <code>./data/manifest.js</code> 与 <code>./data/venues/*.js</code> 和{' '}
+          <code>index.html</code> 位于同一目录结构下。
         </p>
       </div>
     )
@@ -1007,24 +1185,32 @@ export default function App() {
     filters.subtags.length +
     filters.procs.length +
     filters.normAffs.length +
-    filters.docTypes.length +
-    (filters.venues.length > 1 ? filters.venues.length : 0)
+    filters.docTypes.length
 
-  const activeVenueValue =
-    filters.venues.length === 0
-      ? 'ALL'
-      : filters.venues.length === 1
-      ? filters.venues[0]
-      : 'MULTI'
-  const venueToggleOptions = [
-    { value: 'ALL', label: '全部' },
-    { value: 'ISSCC', label: 'ISSCC', count: facets.venueCounts.ISSCC },
-    { value: 'CICC', label: 'CICC', count: facets.venueCounts.CICC },
-    { value: 'JSSC', label: 'JSSC', count: facets.venueCounts.JSSC },
-    ...(filters.venues.length > 1
-      ? [{ value: 'MULTI', label: filters.venues.join(' + ') }]
+  const activeVenueGroup = (() => {
+    if (filters.venues.length === 0) return 'ALL'
+    const selKey = filters.venues.slice().sort().join('|')
+    for (const def of VENUE_GROUP_DEFS) {
+      if (def.id === 'ALL') continue
+      const grp = venueMetaList.filter((m) => def.match(m)).map((m) => m.code).sort().join('|')
+      if (grp && grp === selKey) return def.id
+    }
+    return 'CUSTOM'
+  })()
+
+  const venueGroupOptions = [
+    ...VENUE_GROUP_DEFS.filter((def) => {
+      if (def.id === 'ALL') return true
+      return venueMetaList.some((m) => def.match(m))
+    }).map((def) => ({ value: def.id, label: def.label })),
+    ...(activeVenueGroup === 'CUSTOM'
+      ? [{ value: 'CUSTOM', label: `自选 (${filters.venues.length})` }]
       : []),
   ]
+
+  const confVenuesMeta = venueMetaList.filter((m) => m.group !== 'journal')
+  const jourVenuesMeta = venueMetaList.filter((m) => m.group === 'journal')
+
   const tutorialVolItems = Object.entries(facets?.volTypeCounts || {})
     .sort((a, b) => b[1] - a[1])
     .map(([v, c]) => ({ value: v, label: formatVolTypeLabel(v), count: c }))
@@ -1050,8 +1236,11 @@ export default function App() {
             onClick={() => setTab('explore')}
             title="返回论文列表"
           >
-            <span className="ex-brand-en">IEEE 固态电路论文库</span>
-            <span className="ex-brand-cn">ISSCC · CICC · JSSC（2000–2026）</span>
+            <span className="ex-brand-en">IEEE 集成电路与微波论文库</span>
+            <span className="ex-brand-cn">
+              {allVenues.length} 刊（2000–2026）
+              {isLoadingShards ? ` · 加载分片 ${shardsLoaded}/${shardsTotal}…` : ''}
+            </span>
           </button>
 
           <div className="ex-dock-slot" data-dakota-id="0974">
@@ -1097,6 +1286,17 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      {incomplete && (
+        <div role="alert" className="ex-regex-error" data-testid="incomplete-data">
+          未完整载入 {shardErrors.join('、')}。已载入 {allRows.length.toLocaleString()} / {db.meta.total.toLocaleString()} 条，检索与统计仅覆盖这些条目。
+        </div>
+      )}
+      {saveFailed && (
+        <div role="alert" className="ex-regex-error" data-testid="storage-error">
+          本地保存失败。请在关闭页面前导出收藏与笔记备份。
+        </div>
+      )}
 
       {/* Hero KPI Band w/ subtle #0007 Dot Grid Background & live #0035 Stats Section */}
       <div className="ex-hero-band">
@@ -1183,6 +1383,7 @@ export default function App() {
                 analytics={analytics}
                 brushByVenueYear={facets.brushByVenueYear}
                 baseTotal={baseTotal}
+                db={db}
                 filters={filters}
                 onChangeYearRange={handleChangeYearRange}
                 onSelectHeatmapCell={handleSelectHeatmapCell}
@@ -1335,15 +1536,15 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Monochrome horizontal toolbar */}
+                {/* Monochrome horizontal toolbar: venue group quick-select + utility toggles */}
                 <div className="ex-toolbar-row">
                   <div className="ex-toolbar-left" data-dakota-id="0941">
                     <SmartToggleSwitch
                       size="sm"
-                      ariaLabel="刊物筛选"
-                      options={venueToggleOptions}
-                      value={activeVenueValue}
-                      onChange={(val) => toggleVenue(val)}
+                      ariaLabel="刊物分组筛选"
+                      options={venueGroupOptions}
+                      value={activeVenueGroup}
+                      onChange={(val) => toggleVenueGroup(val)}
                     />
                   </div>
 
@@ -1354,10 +1555,10 @@ export default function App() {
                       aria-pressed={filters.hideNonTech}
                       data-testid="toggle-hide-nontech"
                       onClick={() => setFilters((p) => ({ ...p, hideNonTech: !p.hideNonTech }))}
-                      title="默认隐藏社论、勘误、评论与撤稿声明"
+                      title="默认隐藏社论、勘误、出版通知、讨论和已计入的重复题录"
                     >
-                      <span>隐藏社论与勘误</span>
-                      <span className="ex-count-mono">({facets.nonTechCount})</span>
+                      <span>隐藏非技术与重复项</span>
+                      <span className="ex-count-mono">({facets.nonTechCount.toLocaleString()})</span>
                     </button>
 
                     <button
@@ -1375,10 +1576,10 @@ export default function App() {
                           }
                         })
                       }
-                      title="仅看 ISSCC / CICC 官方 Tutorial 与 Short Course"
+                      title="仅看官方 Tutorial 与 Short Course"
                     >
                       <span>会议短课</span>
-                      <span className="ex-count-mono">({facets.tutorialCount})</span>
+                      <span className="ex-count-mono">({facets.tutorialCount.toLocaleString()})</span>
                     </button>
 
                     <button
@@ -1399,7 +1600,7 @@ export default function App() {
                       title="IEEE Early Access 抢先发表"
                     >
                       <span>仅 Early Access</span>
-                      <span className="ex-count-mono">({facets.eaCount})</span>
+                      <span className="ex-count-mono">({facets.eaCount.toLocaleString()})</span>
                     </button>
 
                     <button
@@ -1415,6 +1616,68 @@ export default function App() {
                       )}
                     </button>
                   </div>
+                </div>
+
+                {/* Compact wrappable multi-venue pill strip (grouped: Conferences | Journals) */}
+                <div className="ex-venue-matrix" data-testid="venue-pill-bar" role="group" aria-label="按刊物筛选">
+                  {confVenuesMeta.length > 0 && (
+                    <div className="ex-venue-group-row">
+                      <span className="ex-venue-group-lbl">会议</span>
+                      <div className="ex-venue-pills">
+                        {confVenuesMeta.map((m) => {
+                          const active = filters.venues.includes(m.code)
+                          const cnt = facets?.venueCounts?.[m.code] || 0
+                          return (
+                            <button
+                              key={m.code}
+                              type="button"
+                              className={`ex-venue-pill ${active ? 'is-active' : ''}`}
+                              aria-pressed={active}
+                              data-testid={`venue-pill-${m.code}`}
+                              onClick={() => toggleMultiVenue(m.code)}
+                              title={`${m.fullName || m.code}${m.note ? ` · ${m.note}` : ''}`}
+                            >
+                              <span
+                                className="ex-venue-dot"
+                                style={{ backgroundColor: m.color || '#18181B' }}
+                              />
+                              <span>{m.label || m.code}</span>
+                              <span className="ex-count-mono">{cnt.toLocaleString()}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                  {jourVenuesMeta.length > 0 && (
+                    <div className="ex-venue-group-row">
+                      <span className="ex-venue-group-lbl">期刊</span>
+                      <div className="ex-venue-pills">
+                        {jourVenuesMeta.map((m) => {
+                          const active = filters.venues.includes(m.code)
+                          const cnt = facets?.venueCounts?.[m.code] || 0
+                          return (
+                            <button
+                              key={m.code}
+                              type="button"
+                              className={`ex-venue-pill ${active ? 'is-active' : ''}`}
+                              aria-pressed={active}
+                              data-testid={`venue-pill-${m.code}`}
+                              onClick={() => toggleMultiVenue(m.code)}
+                              title={`${m.fullName || m.code}${m.note ? ` · ${m.note}` : ''}`}
+                            >
+                              <span
+                                className="ex-venue-dot"
+                                style={{ backgroundColor: m.color || '#2563EB' }}
+                              />
+                              <span>{m.label || m.code}</span>
+                              <span className="ex-count-mono">{cnt.toLocaleString()}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Inline ISSCC / CICC Tutorial & Short Course sub-type filter bar */}
@@ -1565,7 +1828,7 @@ export default function App() {
                           刊物多选 <span className="ex-count-mono">· 可对比两刊</span>
                         </span>
                         <div className="ex-doc-checks">
-                          {ALL_VENUES.map((v) => (
+                          {allVenues.map((v) => (
                             <label key={v} className="ex-check-lbl">
                               <input
                                 type="checkbox"
@@ -1573,8 +1836,8 @@ export default function App() {
                                 checked={filters.venues.includes(v)}
                                 onChange={() => toggleMultiVenue(v)}
                               />
-                              <span>{v}</span>
-                              <span className="ex-count-mono">({facets.venueCounts[v].toLocaleString()})</span>
+                              <span>{venueMetaByCode[v]?.label || v}</span>
+                              <span className="ex-count-mono">({(facets.venueCounts[v] || 0).toLocaleString()})</span>
                             </label>
                           ))}
                         </div>
@@ -1666,7 +1929,7 @@ export default function App() {
                     <div className="ex-strip-title-group">
                       <span className="ex-strip-title">年度趋势</span>
                       <span className="ex-strip-note">
-                        {filters.yearRange[0]}–{filters.yearRange[1]} · 注：2016 年 CICC 未举办
+                        {filters.yearRange[0]}–{filters.yearRange[1]} · 注：2016 CICC 未举办 · 2020 ESSCIRC 停办 · 2022 起 VLSI 合并
                       </span>
                     </div>
                     <div className="ex-strip-ops">
@@ -1808,7 +2071,7 @@ export default function App() {
               {selectedIds.size > 0 && (
                 <div className="ex-batch-bar" data-testid="batch-bar">
                   <span className="tnum">
-                    已勾选 <strong>{selectedIds.size}</strong> 篇论文
+                    已勾选 <strong>{selectedIds.size}</strong> 篇论文，含筛选后隐藏的勾选项
                   </span>
                   <div className="ex-batch-ops">
                     <button type="button" className="ex-btn-sm" onClick={handleBatchBookmark}>
@@ -1837,20 +2100,25 @@ export default function App() {
               {/* Results Count, Sort & Density (#0941) */}
               <div className="ex-results-bar">
                 <div className="ex-results-left">
+                  {isLoadingShards && (
+                    <span className="ex-shard-badge" data-testid="shard-progress">
+                      正在加载刊物分片 {shardsLoaded}/{shardsTotal}…
+                    </span>
+                  )}
                   <span className="ex-results-count" data-testid="results-count">
                     {filters.tab === 'explore' ? (
                       sortedRows.length < baseTotal ? (
                         <>
                           筛选出 <strong>{sortedRows.length.toLocaleString()}</strong> 篇
                           <span style={{ color: '#6B7280', marginLeft: 4, fontSize: 12 }}>
-                            （共 {baseTotal.toLocaleString()} 篇{!filters.hideNonTech ? '，含社论与勘误' : ''}）
+                            （共 {baseTotal.toLocaleString()} 篇{!filters.hideNonTech ? '，含非技术与重复项' : ''}）
                           </span>
                         </>
                       ) : !filters.hideNonTech ? (
                         <>
                           共 <strong>{sortedRows.length.toLocaleString()}</strong> 篇
                           <span style={{ color: '#6B7280', marginLeft: 4, fontSize: 12 }}>
-                            （含社论与勘误）
+                            （含非技术与重复项）
                           </span>
                         </>
                       ) : (
@@ -1922,9 +2190,9 @@ export default function App() {
                     onToggleSelect={handleToggleSelect}
                     onToggleBookmark={handleToggleBookmark}
                     onOpenDetail={handleOpenDetail}
-                    onCopyDOI={async (doi) => {
-                      const ok = await copyTextToClipboard(doi)
-                      showToast(ok ? `已复制 DOI: ${doi}` : '复制失败')
+                    onCopyDOI={async (paper) => {
+                      const ok = await copyTextToClipboard(paper.hasDoi ? paper.doi : paper.doiUrl)
+                      showToast(ok ? (paper.hasDoi ? '已复制 DOI' : '已复制题录链接') : '复制失败')
                     }}
                     onCopyBib={async (paper) => {
                       const ok = await copyTextToClipboard(paperToBibTeX(paper))
@@ -1953,10 +2221,10 @@ export default function App() {
       <footer className="ex-footer">
         <div className="ex-container ex-footer-inner">
           <span>
-            仅收录公开文献题录（不含 PDF 正文）· 本地离线运行 · 2016 年 CICC 未举办
+            仅收录公开文献题录（不含 PDF 正文）· 按刊物分片离线运行 · 2016 CICC 未办 · 2020 ESSCIRC 停办
           </span>
           <span className="ex-footer-mono">
-            ISSCC 6,016 · CICC 3,589 · JSSC 8,318 · 共 17,923 条 · 按 ? 查看快捷键
+            覆盖 {allVenues.length} 刊 · 共 {(db?.meta?.total || allRows.length).toLocaleString()} 条 · 按 ? 查看快捷键
           </span>
         </div>
       </footer>
@@ -2001,6 +2269,7 @@ export default function App() {
       <ShortcutsModal
         open={showShortcuts}
         onClose={() => setShowShortcuts(false)}
+        manifest={manifest || db}
         onRunExampleQuery={(q) => {
           setShowShortcuts(false)
           setFilters((prev) => ({

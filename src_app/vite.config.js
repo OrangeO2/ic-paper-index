@@ -8,17 +8,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const dakotaPayloadsDir = path.resolve(__dirname, 'src/vendor_dakota/upstream')
 
 /**
- * Inject classic synchronous `<script src="./data/papers_data.js"></script>` directly
- * before the inlined app script so `window.PAPERS_DB` works seamlessly over BOTH
- * double-click `file:///` AND GitHub Pages without bundling the 4.0 MiB database inside index.html.
+ * Inject classic synchronous `<script src="./data/manifest.js"></script>` directly
+ * before the inlined app script so `window.PAPERS_MANIFEST` works seamlessly over BOTH
+ * double-click `file:///` AND GitHub Pages; per-venue shards under `./data/venues/*.js`
+ * are then streamed progressively via classic `<script>` tags with zero CORS issues.
  */
-function injectExternalPapersDb() {
+function injectExternalPapersManifest() {
   return {
-    name: 'inject-external-papers-db',
+    name: 'inject-external-papers-manifest',
     enforce: 'post',
     transformIndexHtml(html) {
-      const marker = '<!--__PAPERS_DB_SCRIPT__-->'
-      const tag = '<script src="./data/papers_data.js"></script>'
+      const marker = '<!--__PAPERS_MANIFEST_SCRIPT__-->'
+      const tag = '<script src="./data/manifest.js"></script>'
       const cleaned = html.replace(marker, '').replace(tag, '')
       const scriptIdx = cleaned.indexOf('<script')
       if (scriptIdx >= 0) {
@@ -37,7 +38,7 @@ export default defineConfig({
       removeViteModuleLoader: true,
       useRecommendedBuildConfig: true,
     }),
-    injectExternalPapersDb(),
+    injectExternalPapersManifest(),
   ],
   resolve: {
     alias: {

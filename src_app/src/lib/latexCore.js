@@ -29,6 +29,30 @@ const SYMBOL_MAP = {
   ge: '≥',
   leq: '≤',
   geq: '≥',
+  Gamma: 'Γ', delta: 'δ', tau: 'τ', epsilon: 'ϵ', varepsilon: 'ε',
+  kappa: 'κ', rho: 'ρ', ell: 'ℓ', infty: '∞', nabla: '∇',
+  sum: '∑', div: '÷', sim: '∼', ast: '∗', circledR: '®',
+  min: 'min', log: 'log', quad: ' ',
+}
+
+const FORMAT_COMMANDS = new Set([
+  'text', 'textit', 'hbox', 'mbox', 'mathrm', 'mathsf', 'mathbf', 'boldsymbol',
+  'bm', 'mathbb', 'mathcal', 'mathscr', 'cal', 'rm', 'left', 'right', 'displaystyle',
+])
+
+// Keep only supported, balanced inline expressions verbatim in BibTeX.
+export function isTitleMath(expr) {
+  let depth = 0
+  for (const token of expr.match(/\\[a-zA-Z]+|\\.|./g) || []) {
+    if (token === '{') depth++
+    if (token === '}' && --depth < 0) return false
+    if (token === '%' || token === '&' || token === '#') return false
+    if (token.startsWith('\\') && !/^\\[{}%;, ]$/.test(token)) {
+      const cmd = token.slice(1)
+      if (!(FORMAT_COMMANDS.has(cmd) || Object.prototype.hasOwnProperty.call(SYMBOL_MAP, cmd))) return false
+    }
+  }
+  return depth === 0
 }
 
 const ITALIC_SYMBOLS = new Set(['λ', 'σ', 'α', 'β', 'γ', 'φ', 'θ'])
@@ -93,19 +117,20 @@ function parseMathExpr(expr, upright = false) {
       i = j
       while (i < cleaned.length && cleaned[i] === ' ' && cleaned[i + 1] === '{') i++
 
-      if (cmd === 'text' || cmd === 'mathrm' || cmd === 'mathsf' || cmd === 'mathbf') {
-        if (cleaned[i] === '{') {
-          const grp = readBraceGroup(cleaned, i)
-          i = grp.next
-          nodes.push(...parseMathExpr(grp.inner, true))
+      if (FORMAT_COMMANDS.has(cmd)) {
+        while (cleaned[i] === ' ') i++
+        if (cmd === 'mathbb' && /^[FZ]$/.test(cleaned[i])) {
+          pushText(cleaned[i++] === 'Z' ? 'ℤ' : '𝔽')
+          continue
         }
-        continue
-      }
-      if (cmd === 'boldsymbol') {
         if (cleaned[i] === '{') {
           const grp = readBraceGroup(cleaned, i)
           i = grp.next
-          nodes.push(...parseMathExpr(grp.inner, upright))
+          if (cmd === 'mathbb' && /^[FZ]$/.test(grp.inner)) {
+            pushText(grp.inner === 'Z' ? 'ℤ' : '𝔽')
+          } else {
+            nodes.push(...parseMathExpr(grp.inner, cmd === 'boldsymbol' ? upright : true))
+          }
         }
         continue
       }
@@ -127,7 +152,8 @@ function parseMathExpr(expr, upright = false) {
         }
         continue
       }
-      pushText(cmd)
+      // Unknown markup may be a literal material-stack separator.
+      pushText('\\' + cmd)
       continue
     }
 
@@ -252,4 +278,16 @@ export function formatTitlePlainText(rawTitle) {
   const s = String(rawTitle || '')
   if (!s.includes('$') && !s.includes('\\')) return s
   return flattenTitleNodes(parseTitleLatex(s))
+}
+
+// Preserve script boundaries in text-only citations, where HTML sub/sup is unavailable.
+export function formatCitationTitle(title) {
+  if (!title.includes('$') && !title.includes('\\')) return title
+  const render = (nodes) => nodes.map((node) => {
+    if (!node.c) return node.v
+    const text = render(node.c).trim()
+    const mark = node.k === 'sup' ? '^' : '_'
+    return mark + (text.length === 1 ? text : '(' + text + ')')
+  }).join('')
+  return render(parseTitleLatex(title))
 }

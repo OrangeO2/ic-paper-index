@@ -1,129 +1,119 @@
-# IEEE 固态电路论文库 · IEEE SSC Paper Index (2000–2026)
+# IEEE 集成电路与微波论文库 · IEEE IC & Microwave Paper Index
 
-> **在线访问 / Live Demo**：**[https://orangeo2.github.io/ic-paper-index/](https://orangeo2.github.io/ic-paper-index/)**
->
-> 面向集成电路研究者的 **100% 纯静态、离线可用** 文献题录索引，覆盖 **ISSCC / CICC / JSSC（2000–2026）** 共 **17,923** 条去重 DOI 公开题录记录。默认隐藏 452 条社论、勘误、评论与撤稿声明，首屏显示 **17,471** 篇技术论文（含 **297** 篇官方 Tutorial / Short Course 与 **128** 篇 JSSC 2026 Early Access），可一键切回全量 **17,923** 条。
->
-> A fast, zero-backend, offline-ready interactive bibliographic index for **IEEE ISSCC, CICC, and JSSC (2000–2026)** with **17,923** deduplicated DOI metadata records. Works both on GitHub Pages and via direct double-click `file://` in any modern browser.
+**[在线检索](https://orangeo2.github.io/ic-paper-index/)** · [下载离线版](https://github.com/OrangeO2/ic-paper-index/archive/refs/heads/main.zip)
 
-| 刊物 / 会议 | 年度主卷 (Annual) | 官方短课 (Tutorial / Short Course) | 合计 (Total) | 说明 / Notes |
-|---|---:|---:|---:|---|
-| **IEEE ISSCC** | 5,787 | 229 | **6,016** | 含 1 条撤稿声明（2004） |
-| **IEEE CICC** | 3,521 | 68 | **3,589** | **2016 年 CICC 未举办（0 篇，非缺失）**；含 6 条撤稿声明 |
-| **IEEE JSSC** | 8,318 | 0 | **8,318** | 含 128 篇 2026 Early Access、445 条社论 / 勘误 / 评论 |
-| **总计 / Total** | **17,626** | **297** | **17,923** | **17,471** 篇技术论文 + **452** 条非技术条目 |
+截至 2026 年 12 月 12 日，本站收录 2000–2026 年 **72,930 条**公开题录，涵盖 8 个会议来源的 23,772 条记录和 7 个期刊来源的 49,158 条记录。默认显示 **71,433 条**，包括 302 条教程与短课、17 条主旨报告和 802 条在线优先出版记录。取消“隐藏非技术与重复项”可查看其余 1,497 条。
 
----
+A searchable, offline index of 72,930 bibliographic records from 15 IEEE conference and journal collections. Download the repository, extract it and open `index.html` to search locally.
 
-## 1. 主要功能 / Features
+## 收录范围
 
-顶部采用简洁的 **3 栏导航**（**论文 · 统计 · 收藏**）：
+| 来源 | 年份 | 全部题录 | 默认显示 | 默认显示的短课 | 默认显示的在线优先 | 默认显示中缺单位 | 本次新增 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| ISSCC | 2000–2026 | 6,021 | 6,020 | 234 | 0 | 0 | 5 |
+| CICC | 2000–2026 | 3,591 | 3,583 | 68 | 0 | 0 | 2 |
+| VLSI | 2022–2026 | 1,211 | 1,211 | 0 | 0 | 0 | 0 |
+| VLSI-C | 2000–2021 | 2,290 | 2,277 | 0 | 0 | 0 | 0 |
+| VLSI-T | 2000–2021 | 1,923 | 1,913 | 0 | 0 | 2 | 1 |
+| RFIC | 2000–2026 | 3,137 | 3,064 | 0 | 0 | 0 | 0 |
+| ESSERC | 2000–2026 | 3,481 | 3,478 | 0 | 0 | 0 | 0 |
+| A-SSCC | 2005–2025 | 2,118 | 2,115 | 0 | 0 | 0 | 0 |
+| JSSC | 2000–2026 | 8,329 | 7,883 | 0 | 138 | 0 | 11 |
+| OJ-SSCS | 2021–2026 | 207 | 187 | 0 | 18 | 0 | 0 |
+| TCAS-I | 2000–2026 | 9,390 | 9,212 | 0 | 119 | 1 | 4 |
+| TCAS-II | 2000–2026 | 9,563 | 9,465 | 0 | 128 | 5 | 2 |
+| TMTT | 2000–2026 | 13,058 | 12,594 | 0 | 155 | 0 | 3 |
+| MWCL | 2000–2026 | 8,056 | 7,926 | 0 | 238 | 1 | 2 |
+| JMW | 2021–2026 | 555 | 505 | 0 | 6 | 1 | 0 |
+| **合计** | **2000–2026** | **72,930** | **71,433** | **302** | **802** | **10** | **30** |
 
-- **论文（Papers）**：
-  - **智能 IC 布尔搜索**：支持 `(括号)` 分组、空格/大写 `AND`、`OR` / `|`、`NOT` / `-排除`、中英文引号 `"..."` / `“...”` 精确短语、前缀通配 `rectif*`、字段前缀（`title:`/`t:`、`author:`/`au:`、`aff:`/`org:`、`doi:`、`venue:`/`v:`、`year:2022-2026`/`year:>=2024`、`topic:`、`tag:`、`proc:`）与 `.*` 正则表达式。
-  - **IC 领域归一化与缩写整词匹配**：
-    - 欧文重音自动归并（如 `Beigne` → `Beigné`、`Poppelmann` → `Pöppelmann`、`Gelaschus` → `Geläschus`、`Ruschlikon` → `Rüschlikon`）；
-    - 希腊字母、单位与连字符统一（`uW` ↔ `μW`、`ΔΣ` ↔ `ΣΔ` ↔ `delta-sigma` ↔ `sigma-delta`、`65nm` ↔ `65 nm` ↔ `65-nm`、`38 Gb/s` ↔ `38Gbps`、`0.18um` ↔ `180nm`、`0.13um` ↔ `130nm` 等 9 组微米/纳米节点等价）；
-    - 同步索引 77 篇含原始 LaTeX `$...$` 标题的规范数学排版文本（如 `8λ`、`38 Gb/s`、`3.2 W/mm`）；
-    - 1–3 字母纯英文缩写（`PA`、`RAM`、`SC`、`RF`、`LDO`、`WPT` 等）按整词边界匹配（含复数 `s`），避免 `PA` 误匹配 `capacitor` / `paper`；`<mark>` 高亮同步支持重音、单位与缩写边界（支持行内展开与侧滑详情抽屉）。
-  - **相关度排序**：输入搜索词时自动按 **相关度** 排序（手动改选排序后保持尊重，清空搜索词自动恢复原排序）。
-  - **多维筛选与防冲突 UX**：工具栏提供 `隐藏社论与勘误 (452)`、**`会议短课 (297)`**（展开子类型条：`ISSCC Tutorial 162` / `CICC Tutorial 68` / `ISSCC Short Course 62` / `早期 Short Course 5`）与 `仅 Early Access (128)`；`更多筛选` 支持 **刊物多选对比**（如 `ISSCC + JSSC`）、`任一 / 同时` 逻辑切换（41 个细分方向、43 个工艺节点、1,397 个标准单位）与 14 个主题分类（勾选非技术类型或 `编辑部 / 更正` 主题时自动取消隐藏）；无结果时提供带精确 `+N 篇` 计数的 1 键放宽建议。
-- **统计（Statistics）**：统计概览卡、2000–2026 年度发文趋势双柄滑块（标注 `2016 年 CICC 未举办`）、`14 主题 × 27 年份` 热力矩阵（支持 `篇数 / 年占比 %` 切换与点击筛选）、各刊年度对比柱图（分组/堆叠）与多维发文排行（单位 / 作者 / 细分方向 / 工艺，Top 15 / 30）。
-- **收藏（Saved）**：按 DOI 保存在本地浏览器 `localStorage`（键名 `ieee_ssc_explorer_v1`），支持星标、4 种阅读状态（`未读 / 想读 / 精读中 / 已读`）、个人笔记与 JSON 备份导出 / 按 DOI 合并恢复。
-- **学术排版与一键导出**：离线内联 `STIX Two Text Variable` + `Inter Variable` + `JetBrains Mono Variable`（零 Google Fonts / 外网 CDN 请求）；侧滑详情抽屉支持完整 DOI 一键复制与 `BibTeX / IEEE 引文 / JSON` 引用格式切换；顶栏支持导出 `.csv`（UTF-8 BOM + 公式注入防护）、`.bib` 与 `.json`。
-- **快捷键**：`/` 或 `Ctrl+K` 搜索 · `↑`/`↓` 或 `j`/`k` 移动 · `Enter` 详情 · `←`/`→` 翻篇 · `b` 收藏 · `Esc` 关闭 · `?` 快捷键与可点击搜索语法示例。
+- ISSCC 和 CICC 收录独立教程与短课。CICC 在 2015 年后下一卷为 2017 年。A-SSCC 自 2005 年开始收录。
+- VLSI-C 与 VLSI-T 代表 2000–2021 年独立的电路卷与技术卷。VLSI 代表 2022 年起的合卷。ESSERC 包括 2000–2023 年的 ESSCIRC，2020 年论文会议延期。
+- MWCL 包括 2000 年的 MGWL、2001–2022 年的 MWCL 和 2023 年起的 MWTL。TCAS-I、TCAS-II 按 2004 年前后的刊名分别生成引文。OJ-SSCS 与 JMW 自 2021 年起收录。
 
----
+## 检索与统计
 
-## 2. 仓库结构与本地离线使用 / Repository Layout & Offline Use
+顶部的论文、统计和收藏共用同一批题录。搜索框支持括号、隐式 AND、OR、NOT、排除词、引号短语、词尾通配及正则表达式。按 `?` 查看快捷键与查询样例。
 
-```text
-ic-paper-index/
-├── index.html              # 生产单文件入口（~1.28 MiB，可直接双击 file:// 打开）
-├── data/
-│   └── papers_data.js      # 离线题录数据库（window.PAPERS_DB，~4.00 MiB）
-├── scripts/
-│   └── build_data.py       # Excel 题录表 -> papers_data.js 构建与校验脚本
-├── src_app/                # React + Vite 独立前端源码（npm run build 自包含）
-│   ├── package.json
-│   ├── vite.config.js
-│   ├── index.html
-│   └── src/
-├── .nojekyll               # GitHub Pages 静态直出标记
-└── README.md
-```
+| 检索式 | 范围 |
+|---|---|
+| `venue:TCAS-I` | 仅 TCAS-I，默认 9,212 条 |
+| `venue:JSSC` | 仅 JSSC，默认 7,883 条 |
+| `venue:VLSI` | 合卷，默认 1,211 条 |
+| `venue:VLSI-all` | 合卷及两个历史分卷，与“VLSI 系列”分组一致 |
+| `venue:MWTL` | 2023 年起的微波快报。历史名 MGWL、ESSCIRC 也限定对应年份 |
+| `(title:"wireless power" OR tag:WPT) AND title:rectif*` | 题名包含无线供电或带 WPT 标签，且题名含整流相关前缀 |
+| `proc:GAA year:>=2022` | 2022 年起明确有环绕栅标签的记录 |
+| `doi:10.1109/JSSC.2004.824703` | 指定 DOI。也可使用 IEEE 文档号查询 |
 
-**直接离线打开**：下载本仓库后，使用 Chrome / Edge / Firefox / Safari 直接双击根目录 `index.html` 即可 100% 离线运行（通过经典同步 `<script src="./data/papers_data.js">` 加载，无 CORS 限制）。仅当主动点击某篇论文的 **DOI / IEEE Xplore** 外链时才会访问 `https://doi.org/<doi>`。
+- `author:`、`aff:`、`topic:`、`tag:`、`proc:` 分别限定作者、第一作者单位、主题、细分方向和工艺。题名检索可识别重音、希腊字母和单位变体，如 `65-nm` 和 `65 nm`。带引号的 `title:"PA"` 按完整短词匹配。
+- 统计页提供年度趋势、15 个主题的年度矩阵、多刊对比及作者、单位、方向和工艺排行。标签允许交叉，不能将各标签数量相加作为论文总量。
+- 详情页列出已知的卷期、页码、署名、来源和关联题录。支持 CSV、JSON、BibTeX 和 IEEE 引文。勾选后再改筛选，批量导出仍覆盖原勾选项。
+- 收藏、阅读状态与笔记保存在当前浏览器的本地存储中，键名为 `ieee_ssc_explorer_v1`。可导出 JSON 备份并在另一浏览器中合并恢复。
 
----
+## 2026 年 12 月校订
 
-## 3. 本地开发与数据更新 / Development & Rebuild
+本次校订保留已有 72,900 个索引标识，另收 30 条。新增 5 条 ISSCC 课程、1 篇 [VLSI-T 2011 论文](https://graphsearch.epfl.ch/en/publication/1c41b5c8-9ff7-4a23-8ca3-d5a333f5aa16)、2 条 CICC 题录、2 篇 MWCL 历史论文、12 条期刊在线优先记录、6 条社论与 2 条纪念文章。正式卷目录、出版登记和当届议程分开核对。
 
-### 重建前端单文件 (`src_app/`)
+校正了题名错配、单位和指数缺失、部分作者次序及 8,120 个误用 DOI 尾号的内部 IEEE 文档号。例见 [JSSC 蓝牙收发机](https://doi.org/10.1109/JSSC.2004.824703)、[TMTT 2010 年正式卷期](https://jglobal.jst.go.jp/detail?JGLOBAL_ID=201002223005285064)和 [CICC 2014 课程介绍](https://www.youtube.com/watch?v=8AJnuG79B6w)。
 
-需要 Node.js 18+：
+**统计口径**　全量按出版标识计数。VLSI 2021 的两组联合场次、CICC 同题跨年重收、两组同卷同页同署名题录及一组已有正式版的在线优先记录，默认各计一次。其他同题且卷页不同的记录保留原始信息。关注声明、撤稿通知、已撤稿原文等分别标注。全部 806 条在线优先记录中，4 条按文献类型或出版关系不在默认结果中。
 
-```bash
-cd src_app
-npm install
-npm run build
-cp dist/index.html ../index.html
-```
+**标识与来源**　71,799 条有 DOI，1,128 条以 IEEE 文档号标识，另有 3 条以 EPFL 或 OpenAlex 馆藏标识定位。无 DOI 条目导出时将 DOI 留空，并提供题录链接。校订依据包括 IEEE Xplore、[Crossref](https://www.crossref.org/)、[OpenAlex](https://openalex.org/)、[DBLP](https://dblp.org/)、会议原始目录及作者机构书目。
 
-Windows PowerShell：
+## 局限
+
+[A-SSCC 2026](https://www.a-sscc2026.org/oral-sessions) 目前仅核到议程，另有 5 项较早会议议程未在相应出版目录中找到。它们未计入题录。在线优先记录会随正式编卷更新。默认结果有 10 条首位作者单位尚未确证，相关线索仅供查阅。部分历史题录的出版来源存在差异，详情页保留相应说明。主题和工艺标签以题名为主要依据，属于检索辅助信息。
+
+## 离线使用和构建
+
+解压后保留根目录 `index.html` 和相邻的 `data/` 文件夹。前端按来源加载 `manifest.js` 所列的 15 个脚本分片。检索无需后端或联网，访问外部题录、登记和机构书目链接时才需要网络。公开仓库仅提供题录和代码，不存放论文 PDF、摘要或全文。
+
+使用 Node.js 和 npm 重建前端并检查题录。以下命令在仓库根目录的 PowerShell 中执行。
 
 ```powershell
-Set-Location .\src_app
-npm install
+Set-Location src_app
+npm ci
 npm run build
-Copy-Item -LiteralPath .\dist\index.html -Destination ..\index.html -Force
+Copy-Item -LiteralPath dist/index.html -Destination ../index.html -Force
+Set-Location ..
+node scripts/check_index.mjs
 ```
 
-### 从本地 Excel 题录重新生成 `data/papers_data.js`
+已有发布分片可直接用于检索和检查。若另有逐刊规范化 JSONL 源表，可用 Python 3.10 或更新版本重新生成数据。源表和采集资料保存在公开仓库之外。
 
-源 `.xlsx` 表格不包含在本仓库中。如本地持有同结构三份核验修订版 Excel，可运行（需 Python 3.9+ 与 `openpyxl`）：
-
-```bash
-python scripts/build_data.py --input-dir ./path/to/workbooks --output ./data/papers_data.js
+```powershell
+python -B scripts/build_data.py --input-dir ./data_canonical --out-dir ./data --audit
+node scripts/check_index.mjs
 ```
 
-可选 `--audit` 或 `--audit-out audit.txt` 输出主题/工艺/单位归并核验报告。脚本严格只读 `.xlsx` 原件，刷新 `index.html` 即可生效且自动保留原有 `localStorage` 收藏与笔记。
+构建器默认读取源表的主题。可选参数 `--reclassify` 会重算尚未经人工判定的主题。每条题录保留原有索引标识，IEEE 文档号、正式卷期及日期单独保存。
 
----
+## 致谢
 
-## 4. 数据合规、致谢与组件来源 / Compliance & Attribution
-
-### 隐私与版权声明（Metadata Only）
-
-- 本仓库**仅收录公开文献题录元数据**（标题、作者、第一作者公开单位、刊物/年份/页码、主题分类与 DOI 链接），**不包含**任何受 IEEE 版权保护的论文 PDF、全文正文或摘要。
-- **零追踪、零外网资源**：无 Cookie、无统计脚本、无第三方 API 或 CDN 字体请求；收藏、阅读状态与笔记仅保存在访问者本机浏览器 `localStorage`。
-- **CICC 2016 说明**：IEEE Custom Integrated Circuits Conference (CICC) 于 **2016 年未举办**，对应年份 `0` 篇为真实历史记录，非数据缺失。
-
-### 数据致谢
-
-- 感谢原始固态电路 Excel 论文总览整理底表贡献者；本版在此基础上结合 **IEEE Xplore** 公开题录完成逐年交叉核验、DOI 去重、会议短课（Tutorial / Short Course）与 Early Access 补全、作者与单位规范化及工艺/方向标签抽取。
+感谢原始固态电路题录整理者、各会议及期刊的出版团队和公开书目维护者。
 
 ### 开源字体与前端 UI 组件致谢
 
 - 字体：`STIX Two Text`、`Inter`、`JetBrains Mono`（均通过 `@fontsource-variable/*` 离线内联）。
-- 前端界面基于以下 **15 个 Framer Marketplace 组件**组装（2 个零改直接复用，13 个保留核心交互/物理动效并做受控 React 与纯浅色离线适配；完整 SHA-256 溯源见 `src_app/src/vendor_dakota/provenance.json`）：
+- 前端界面基于以下 **15 个 Framer Marketplace 组件**组装（完整 SHA-256 溯源见 `src_app/src/vendor_dakota/provenance.json`）：
 
 | ID | 组件名称 (Component) | 原作者 (Author) | 复用方式 | 用途 |
 |---|---|---|---|---|
 | `#0007` | Dot Grid Background | Aakash Mangla | Direct re-export | 顶部点阵背景 |
-| `#0035` | Stats Section | Periphi Studio | Direct re-export | 顶部实时 KPI 计数条 |
+| `#0035` | Stats Section | Periphi Studio | Adapted (clamp) | 顶部实时 KPI 计数条 |
 | `#0373` | AK FAQ | Khalid Abukotsh | Controlled adapter | 虚拟滚动论文行与行内展开 |
-| `#0693` | Commit Grid | Filip Banasiak | Controlled adapter | `14 主题 × 27 年份` 热力矩阵 |
-| `#0941` | Smart Toggle Switch | Russet Supply | Controlled adapter | 刊物/密度/图表面板分段开关 |
+| `#0693` | Commit Grid | Filip Banasiak | Controlled adapter | `15 主题 × 27 年份` 热力矩阵 |
+| `#0941` | Smart Toggle Switch | Russet Supply | Controlled adapter | 刊物分组/密度/图表面板分段开关 |
 | `#0974` | Morphing Dock Navbar | Matt | Controlled adapter | 顶部 3 栏液态变形导航栏 |
 | `#1007` | Download Picker | Nostromo Studio | Controlled adapter | 顶栏分裂式导出与备份菜单 |
-| `#1821` | Copy Field | BuiltByKern | Controlled adapter | 详情抽屉完整 DOI 一键复制 |
+| `#1821` | Copy Field | BuiltByKern | Controlled adapter | 详情抽屉完整 DOI / IEEE 链接一键复制 |
 | `#1869` | CaseMetricCard | Spyridon Merkouris | Controlled adapter | 统计页概览卡片 |
 | `#2266` | MultiSelectCombobox | Francisc Toth | Controlled adapter | 方向/工艺/单位多选搜索下拉 |
 | `#2321` | Drawer Popup | Francisc Toth | Controlled adapter | 侧滑论文详情抽屉 |
 | `#2583` | Typewriter Search | FROM NICO STUDIO | Controlled adapter | 居中搜索栏与动态占位提示 |
 | `#2782` | CMS Filter Tabs | Matija Bogdanovic | Controlled adapter | 快捷方向预设、主题与短课标签 |
-| `#2861` | Bar Chart Diagram | Francisc Toth | Controlled adapter | 三刊年度对比柱图与水平排行 |
+| `#2861` | Bar Chart Diagram | Francisc Toth | Controlled adapter | 多刊年度对比堆叠柱图与水平排行 |
 | `#3048` | Range Navigator | Savva Sicevs | Controlled adapter | 2000–2026 双柄年份趋势滑块 |
 
 *如任何组件原作者对本非商业学术索引中的署名或使用方式有疑问，欢迎通过 GitHub Issue 联系处理。*

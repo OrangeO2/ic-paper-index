@@ -5,13 +5,14 @@
  * BibTeX/CSV fidelity.
  * ========================================================================== */
 
-import { formatTitlePlainText } from './latexCore.js'
+import { formatTitlePlainText, formatCitationTitle, isTitleMath } from './latexCore.js'
 
 export const STORAGE_KEY = 'ieee_ssc_explorer_v1'
 
 // Restrained cool-neutral / slate topic labels (no rainbow pill spam)
 export const TOPIC_META = {
   'RF射频/功放/混频器': { short: 'RF 射频' },
+  '天线/微波无源/电磁': { short: '天线 / 微波' },
   '处理器/DSP/数字逻辑': { short: '处理器 / 数字' },
   'PLL/DLL与时钟/频率合成': { short: 'PLL / 时钟' },
   'ADC/DAC与数据转换': { short: '数据转换' },
@@ -29,17 +30,18 @@ export const TOPIC_META = {
 
 export const TOPIC_DISPLAY_ORDER = [
   'RF射频/功放/混频器',
+  '天线/微波无源/电磁',
   '处理器/DSP/数字逻辑',
+  '滤波器',
   'PLL/DLL与时钟/频率合成',
   'ADC/DAC与数据转换',
+  '电源管理/电压转换',
   '存储器',
   '高速IO/SerDes与收发链路',
-  '电源管理/电压转换',
-  '传感器/MEMS/生物医疗',
-  '模拟电路基础',
-  '图像传感器/成像',
   '器件/工艺/建模/可靠性',
-  '滤波器',
+  '模拟电路基础',
+  '传感器/MEMS/生物医疗',
+  '图像传感器/成像',
   '其他/待归类',
   '编辑部/索引/更正/评论',
 ]
@@ -53,7 +55,9 @@ export const QUICK_PRESETS = [
   { id: 'adc', label: 'SAR / ΔΣ ADC', kind: 'subtags', subtags: ['SAR ADC', 'Delta-Sigma / DSM'] },
   { id: 'pll', label: 'PLL / 时钟', kind: 'subtags', subtags: ['PLL / 频率合成', 'VCO / 振荡器'] },
   { id: 'mmwave', label: '毫米波 / 射频', kind: 'subtags', subtags: ['毫米波 / mmWave', '相控阵 / 波束成形', 'PA 功放', 'LNA', '太赫兹 / Sub-THz'] },
+  { id: 'antenna', label: '天线 / 微波无源', kind: 'subtags', subtags: ['天线 / 阵列天线', '波导 / SIW / 传输线', '微波滤波器 / 双工器', '耦合器 / 功分器 / 巴伦', '超材料 / 超表面 / RIS'] },
   { id: 'cim', label: '存内计算 / AI', kind: 'subtags', subtags: ['存内计算 / CIM', 'AI / 神经网络加速'] },
+  { id: 'vlsidev', label: '先进器件 / 3D封装', kind: 'subtags', subtags: ['先进晶体管 / 二维 / 铁电', 'Chiplet / 3D-IC / 封装'] },
   { id: 'recent3', label: '近三年', kind: 'years', range: [2024, 2026] },
 ]
 
@@ -72,8 +76,8 @@ export const STATUS_OPTIONS = [
 ]
 
 export const DOC_TYPE_DISPLAY = {
-  '正式论文': '会议论文 (ISSCC/CICC)',
-  '论文': '期刊论文 (JSSC)',
+  '正式论文': '会议论文',
+  '论文': '期刊论文',
   '社论与导言': '社论与导言',
   'Tutorial / Short Course': '会议短课 / Tutorial',
   '更正与勘误': '更正与勘误',
@@ -118,21 +122,96 @@ export const SORT_OPTIONS = [
 export const VENUE_ABBR = {
   ISSCC: 'IEEE ISSCC',
   CICC: 'IEEE CICC',
+  VLSI: 'IEEE Symp. VLSI Technol. Circuits',
+  'VLSI-C': 'Symp. VLSI Circuits',
+  'VLSI-T': 'Symp. VLSI Technol.',
+  RFIC: 'IEEE RFIC Symp.',
+  ESSERC: 'IEEE ESSCIRC / ESSERC',
+  'A-SSCC': 'IEEE A-SSCC',
   JSSC: 'IEEE J. Solid-State Circuits',
+  'OJ-SSCS': 'IEEE Open J. Solid-State Circuits Soc.',
+  'TCAS-I': 'IEEE Trans. Circuits Syst. I',
+  'TCAS-II': 'IEEE Trans. Circuits Syst. II',
+  TMTT: 'IEEE Trans. Microw. Theory Techn.',
+  MWCL: 'IEEE MWCL / MWTL',
+  JMW: 'IEEE J. Microw.',
 }
 
-export function formatVenueAbbr(venue) {
+export const JOURNAL_VENUES = new Set([
+  'JSSC', 'OJ-SSCS', 'TCAS-I', 'TCAS-II', 'TMTT', 'MWCL', 'JMW',
+])
+
+export const VENUE_COLOR_FALLBACK = {
+  ISSCC: '#18181B',
+  CICC: '#52525B',
+  VLSI: '#0F766E',
+  'VLSI-C': '#14B8A6',
+  'VLSI-T': '#0D9488',
+  RFIC: '#C2410C',
+  ESSERC: '#7C3AED',
+  'A-SSCC': '#6D28D9',
+  JSSC: '#2563EB',
+  'OJ-SSCS': '#3B82F6',
+  'TCAS-I': '#0284C7',
+  'TCAS-II': '#0EA5E9',
+  TMTT: '#DC2626',
+  MWCL: '#EA580C',
+  JMW: '#E11D48',
+}
+
+export const VENUE_ALIAS_MAP = {
+  ISSCC: ['isscc'],
+  CICC: ['cicc'],
+  VLSI: ['vlsi', 'vlsi-merged', 'vlsi-all'],
+  'VLSI-C': ['vlsi-c', 'vlsic', 'vlsi-all'],
+  'VLSI-T': ['vlsi-t', 'vlsit', 'vlsi-all'],
+  RFIC: ['rfic'],
+  ESSERC: ['esserc', 'esscirc'],
+  'A-SSCC': ['a-sscc', 'asscc'],
+  JSSC: ['jssc'],
+  'OJ-SSCS': ['oj-sscs', 'ojsscs'],
+  'TCAS-I': ['tcas-i', 'tcasi', 'tcas1', 'tcas-1'],
+  'TCAS-II': ['tcas-ii', 'tcasii', 'tcas2', 'tcas-2'],
+  TMTT: ['tmtt', 'mtt'],
+  MWCL: ['mwcl', 'mwtl', 'mgwl'],
+  JMW: ['jmw'],
+}
+
+export function formatVenueAbbr(venue, year) {
+  if (venue === 'ESSERC' && typeof year === 'number') {
+    return year <= 2023 ? 'IEEE ESSCIRC' : 'IEEE ESSERC'
+  }
+  if (venue === 'MWCL' && typeof year === 'number') {
+    if (year === 2000) return 'IEEE MGWL'
+    return year <= 2022 ? 'IEEE MWCL' : 'IEEE MWTL'
+  }
   return VENUE_ABBR[venue] || venue || ''
+}
+
+export function formatVenueBreakdownNote(byVenue, venues, limit = 4) {
+  if (!byVenue) return ''
+  const list = []
+  const order = venues && venues.length ? venues : Object.keys(byVenue)
+  for (let i = 0; i < order.length; i++) {
+    const k = order[i]
+    const v = byVenue[k] || 0
+    if (v > 0) list.push({ k, v })
+  }
+  list.sort((a, b) => b.v - a.v)
+  const top = list.slice(0, limit).map((x) => `${x.k} ${x.v.toLocaleString()}`)
+  if (list.length > limit) top.push(`等 ${list.length} 刊`)
+  return top.join(' · ')
 }
 
 export function formatPageRange(pages) {
   if (!pages) return ''
-  const s = String(pages).trim()
-  const m = s.match(/^(\d+)\s*[-–—]\s*(\d+)$/)
-  if (m) return `pp.\u202f${m[1]}\u2013${m[2]}`
-  const m2 = s.match(/(\d+)\s*[-–—]\s*(\d+)/)
-  if (m2) return `pp.\u202f${m2[1]}\u2013${m2[2]}`
-  return `p.\u202f${s}`
+  const s = String(pages).trim().replace(/^Early Access \((.+)\)$/i, '$1')
+  if (/^\d+ pp\./i.test(s)) return s
+  const pagesOnly = s.replace(/\s+vol\.\s*(\d+)$/i, '')
+  const volume = s.match(/\s+vol\.\s*(\d+)$/i)
+  const prefix = volume ? `vol. ${volume[1]}, ` : ''
+  const label = /[-–—,]/.test(pagesOnly) ? 'pp.' : 'p.'
+  return `${prefix}${label}\u202f${pagesOnly.replace(/[-–—]/g, '–')}`
 }
 
 const EXCLUDED_NORMAFFS = {
@@ -509,11 +588,14 @@ function buildAtomHighlightPattern(atom) {
   // Short 1-3 ASCII acronym word boundary (+ optional plural s)
   if (atom.isShortAcronym) {
     if (norm === 'io') return '(?<![a-zA-Z0-9])(?:ios?|i\\/o)(?![a-zA-Z0-9])'
-    return `(?<![a-zA-Z0-9])${escapeRegExp(norm)}s?(?![a-zA-Z0-9])`
+    return `(?<![a-zA-Z0-9])${escapeRegExp(norm)}${norm === 'gaa' ? '' : 's?'}(?![a-zA-Z0-9])`
   }
 
   // Multi-word phrase or mixed word
   if (atom.isPhrase || norm.indexOf(' ') !== -1) {
+    if (/^[a-z0-9]+$/.test(norm)) {
+      return `(?<![a-zA-Z0-9])${escapeAccentPattern(norm)}(?![a-zA-Z0-9])`
+    }
     const words = norm.split(/\s+/).filter(Boolean)
     if (words.length > 0) {
       const inner = words
@@ -649,19 +731,23 @@ function makeTextAtom(raw, field, isPhrase) {
 
   let re = null
   let wordRe = null
-  if (isSiUnit) {
+  if (field === 'proc') {
+    // Match a complete process label or its named parts. GAA and GaAs are distinct.
+    re = new RegExp(`(?:^|\\n| / )${escapeRegExp(norm)}(?=$|\\n| / | )`)
+    wordRe = re
+  } else if (isSiUnit) {
     re = new RegExp(`(?<![a-z])${escapeRegExp(norm)}(?![a-z])`)
     wordRe = re
   } else if (isShortAcronym) {
     re =
       norm === 'io'
         ? /(?<![a-z0-9])(?:ios?|i\/o)(?![a-z0-9])/
-        : new RegExp(`(?<![a-z0-9])${escapeRegExp(norm)}s?(?![a-z0-9])`)
+        : new RegExp(`(?<![a-z0-9])${escapeRegExp(norm)}${norm === 'gaa' ? '' : 's?'}(?![a-z0-9])`)
     wordRe = re
   } else if (isNumUnit) {
     re = new RegExp(`(?<![0-9.])${escapeRegExp(norm)}(?![a-z])`)
     wordRe = re
-  } else if (isPhrase && norm.indexOf(' ') !== -1) {
+  } else if (isPhrase && (norm.indexOf(' ') !== -1 || /^[a-z0-9]+$/.test(norm))) {
     const parts = norm.split(' ').filter(Boolean).map(escapeRegExp)
     re = new RegExp(`(?<![a-z0-9])${parts.join('[\\s-]+')}(?![a-z0-9])`)
     wordRe = re
@@ -689,6 +775,15 @@ function makeTextAtom(raw, field, isPhrase) {
 function parsePageCount(pg) {
   if (!pg) return 0
   const s = String(pg)
+  const count = s.match(/^(\d+) pp\./i)
+  if (count) return Number(count[1])
+  const prefixed = s.match(/^([CT])(\d+)(?:-\1(\d+))?$/)
+  if (prefixed) return prefixed[3] ? Number(prefixed[3]) - Number(prefixed[2]) + 1 : 1
+  const separate = s.match(/^(\d+)-(\d+),\s*\d+[a-z]?$/i)
+  if (separate) return Number(separate[2]) - Number(separate[1]) + 2
+  const letters = s.match(/^(\d+)([A-Z])-\1([A-Z])$/)
+  if (letters) return letters[3].charCodeAt(0) - letters[2].charCodeAt(0) + 1
+  if (/^[ivxlcdm]+(?:-[ivxlcdm]+)?$/i.test(s)) return s.includes('-') ? 2 : 1
   const m = s.match(/(\d+)\s*[-–—]\s*(\d+)/)
   if (m) {
     const a = parseInt(m[1], 10)
@@ -699,23 +794,81 @@ function parsePageCount(pg) {
 }
 
 /**
- * Hydrate compact tuple payload (`window.PAPERS_DB`) into indexed paper objects.
+ * Create shared hydration context for progressive sharded loading (`window.PAPERS_MANIFEST`).
+ * Unifies shard-local `normAffs` into a single dense global `normAffs[]` table on the fly.
  */
-export function hydrateDB(db) {
-  if (!db || !Array.isArray(db.rows)) {
-    throw new Error('Invalid PAPERS_DB payload')
-  }
-  const {
-    venues, sections, volTypes, docTypes, topics,
-    rawAffs, normAffs, subtags, procs, doiPrefixes, authorPool,
-  } = db
-  const authorsInterned = Boolean(db.authorsInterned)
-  const baseYear = db.meta && typeof db.meta.yearBase === 'number' ? db.meta.yearBase : 2000
+export function createHydrationContext(manifest) {
+  const venues = manifest.venues || []
+  const sections = manifest.sections || ['annual', 'tutorial']
+  const volTypes = manifest.volTypes || ['']
+  const docTypes = manifest.docTypes || []
+  const topics = manifest.topics || []
+  const subtags = manifest.subtags || []
+  const procs = manifest.procs || []
+  const baseYear = manifest.meta && typeof manifest.meta.yearBase === 'number' ? manifest.meta.yearBase : 2000
 
   const nonTechMap = Object.create(null)
-  for (const dt of (db.meta && db.meta.nonTechnicalDocTypes) || []) {
+  for (const dt of (manifest.meta && manifest.meta.nonTechnicalDocTypes) || []) {
     nonTechMap[dt] = true
   }
+
+  const venueAliasStrings = venues.map((code) => {
+    const meta = (manifest.venueMeta || []).find((m) => m.code === code)
+    const aliases = (meta && meta.aliases) || VENUE_ALIAS_MAP[code] || [code.toLowerCase()]
+    const set = new Set([code.toLowerCase(), ...aliases.map((a) => String(a).toLowerCase())])
+    return Array.from(set)
+  })
+
+  return {
+    manifest,
+    venues,
+    sections,
+    volTypes,
+    docTypes,
+    topics,
+    subtags,
+    procs,
+    baseYear,
+    nonTechMap,
+    venueAliasStrings,
+    normTopics: topics.map((x) => normalizeSearchText(x || '', false)),
+    normSubtags: subtags.map((x) => normalizeSearchText(x || '', true)),
+    normProcs: procs.map((x) => normalizeSearchText(x || '', true)),
+    normAffs: [],
+    normAffNorm: [],
+    normAffMap: new Map(),
+    nextId: 0,
+  }
+}
+
+function internGlobalNormAff(ctx, name) {
+  const key = name || ''
+  let idx = ctx.normAffMap.get(key)
+  if (idx === undefined) {
+    idx = ctx.normAffs.length
+    ctx.normAffs.push(key)
+    ctx.normAffNorm.push(normalizeSearchText(key, false))
+    ctx.normAffMap.set(key, idx)
+  }
+  return idx
+}
+
+/**
+ * Hydrate a single per-venue shard (`window.__PAPERS_SHARDS[id]`) into indexed paper objects.
+ */
+export function hydrateShard(shard, ctx) {
+  if (!shard || !Array.isArray(shard.rows)) return []
+  const {
+    venues, sections, volTypes, docTypes, topics,
+    subtags, procs, baseYear, nonTechMap, venueAliasStrings,
+    normTopics, normSubtags, normProcs,
+  } = ctx
+
+  const rawAffs = shard.rawAffs || []
+  const localNormAffs = shard.normAffs || []
+  const doiPrefixes = shard.doiPrefixes || []
+  const authorPool = shard.authorPool || null
+  const authorsInterned = Boolean(shard.authorsInterned && authorPool)
 
   const decodedRawAffs = new Array(rawAffs.length)
   const normRawAffs = new Array(rawAffs.length)
@@ -724,19 +877,22 @@ export function hydrateDB(db) {
     decodedRawAffs[a] = dec
     normRawAffs[a] = normalizeSearchText(dec, false)
   }
-  const normNormAffs = normAffs.map((x) => normalizeSearchText(x || '', false))
-  const normTopics = topics.map((x) => normalizeSearchText(x || '', false))
-  const normSubtags = subtags.map((x) => normalizeSearchText(x || '', true))
-  const normProcs = procs.map((x) => normalizeSearchText(x || '', true))
+
+  const localToGlobalNa = new Int32Array(localNormAffs.length)
+  for (let i = 0; i < localNormAffs.length; i++) {
+    localToGlobalNa[i] = internGlobalNormAff(ctx, localNormAffs[i])
+  }
+
   const normAuthorPool = authorsInterned
     ? authorPool.map((x) => foldBasicLatin(x || ''))
     : null
 
-  const rows = db.rows
+  const rows = shard.rows
   const out = new Array(rows.length)
 
-  for (let id = 0; id < rows.length; id++) {
-    const r = rows[id]
+  for (let i = 0; i < rows.length; i++) {
+    const id = ctx.nextId++
+    const r = rows[i]
     const vIdx = r[0]
     const yOff = r[1]
     const sIdx = r[2]
@@ -747,12 +903,19 @@ export function hydrateDB(db) {
     const title = r[7] || ''
     const auField = r[8]
     const afIdx = r[9]
-    const naIdx = r[10]
+    const naLocalIdx = r[10]
     const tpIdx = r[11]
     const stIds = r[12]
     const prIds = r[13]
     const dpIdx = r[14]
     const ds = r[15] || ''
+    const arnumber = r[16]
+    const [volume, issue, publication_number, is_number, publication_date] = shard.publicationPool[r[17]]
+    const ieeeUrl = arnumber ? `https://ieeexplore.ieee.org/document/${arnumber}` : ''
+
+    const naIdx = localToGlobalNa[naLocalIdx]
+    const normAff = ctx.normAffs[naIdx] || ''
+    const _normAff = ctx.normAffNorm[naIdx] || ''
 
     let authorList
     let authors
@@ -779,17 +942,21 @@ export function hydrateDB(db) {
 
     const docType = docTypes[dtIdx]
     const doi = doiPrefixes[dpIdx] + ds
+    const related = ctx.manifest.related?.[doi]
+    const isIeeeId = doi.startsWith('ieee:')
+    const hasDoi = doi.startsWith('10.')
+    const doiUrl = hasDoi ? `https://doi.org/${doi}` : ieeeUrl || ctx.manifest.externalRecords[doi]
     const affRaw = rawAffs[afIdx] || ''
     const affDisp = decodedRawAffs[afIdx] || ''
-    const normAff = normAffs[naIdx] || ''
     const topic = topics[tpIdx] || ''
     const hasRawLatex = title.indexOf('$') !== -1 || title.indexOf('\\') !== -1
     const titlePlain = hasRawLatex ? formatTitlePlainText(title) : title
     const _titleNorm = normalizeSearchText(titlePlain, true)
-    const _title = hasRawLatex ? `${_titleNorm}\n${foldBasicLatin(title)}` : _titleNorm
+    const _title = hasRawLatex
+      ? `${_titleNorm}\n${foldBasicLatin(title)}\n${foldBasicLatin(formatCitationTitle(title))}`
+      : _titleNorm
 
     const _affRaw = normRawAffs[afIdx]
-    const _normAff = normNormAffs[naIdx]
     const _affCombined = _normAff ? `${_normAff}\n${_affRaw}` : _affRaw
     const _doi = doi.toLowerCase()
     const _topic = normTopics[tpIdx] || ''
@@ -800,7 +967,7 @@ export function hydrateDB(db) {
       (_subtags ? `${_topic ? '\n' : ''}${_subtags}` : '') +
       (_procs ? `${_topic || _subtags ? '\n' : ''}${_procs}` : '')
 
-    out[id] = {
+    out[i] = {
       id,
       venue: venues[vIdx],
       venueId: vIdx,
@@ -822,7 +989,7 @@ export function hydrateDB(db) {
       hasRawLatex,
       authors,
       authorList,
-      authorIds: authorsInterned ? auField : null,
+      authorIds: null,
       aff: affRaw,
       aff_display: affDisp,
       norm_aff: normAff,
@@ -835,8 +1002,19 @@ export function hydrateDB(db) {
       process: prNames,
       procIds: prIds,
       doi,
-      doiUrl: doi ? `https://doi.org/${doi}` : '',
+      doiUrl,
+      related,
+      ieeeUrl,
+      arnumber,
+      volume,
+      issue,
+      publication_number,
+      is_number,
+      publication_date,
+      isIeeeDocId: isIeeeId,
+      hasDoi,
       _venueL: venues[vIdx].toLowerCase(),
+      _venueAliases: venueAliasStrings[vIdx] || [venues[vIdx].toLowerCase()],
       _title,
       _titleSort: _titleNorm,
       _authors,
@@ -848,12 +1026,44 @@ export function hydrateDB(db) {
       _subtags,
       _procs,
       _tags,
-      _all:
-        `${_title}\n${_authors}\n${_affCombined}\n${_doi}` +
-        (_tags ? `\n${_tags}` : ''),
     }
   }
   return out
+}
+
+/**
+ * Load a per-venue JS shard via classic `<script async>` tag (works over both
+ * GitHub Pages HTTPS and local double-click `file:///` with zero CORS restrictions).
+ */
+export function loadShardScript(shardMeta) {
+  return new Promise((resolve, reject) => {
+    const existing = window.__PAPERS_SHARDS && window.__PAPERS_SHARDS[shardMeta.id]
+    if (existing) {
+      resolve(existing)
+      return
+    }
+    const script = document.createElement('script')
+    script.src = `./${shardMeta.file}`
+    script.async = true
+    script.onload = () => {
+      const data = window.__PAPERS_SHARDS && window.__PAPERS_SHARDS[shardMeta.id]
+      if (data) resolve(data)
+      else reject(new Error(`Shard payload missing after load: ${shardMeta.id}`))
+    }
+    script.onerror = () => reject(new Error(`Failed to load shard script: ${shardMeta.file}`))
+    document.head.appendChild(script)
+  })
+}
+
+/**
+ * Legacy single-file hydration wrapper (still supported if `window.PAPERS_DB` is present).
+ */
+export function hydrateDB(db) {
+  if (!db || !Array.isArray(db.rows)) {
+    throw new Error('Invalid PAPERS_DB payload')
+  }
+  const ctx = createHydrationContext(db)
+  return hydrateShard(db, ctx)
 }
 
 /**
@@ -1244,14 +1454,28 @@ function matchAtom(paper, atom, defaultScope) {
     return paper.year >= atom.min && paper.year <= atom.max
   }
   if (atom.kind === 'venue') {
-    return paper._venueL === atom.norm || paper._venueL.indexOf(atom.norm) !== -1
+    if (atom.norm === 'esscirc') return paper.venue === 'ESSERC' && paper.year <= 2023
+    if (atom.norm === 'mgwl') return paper.venue === 'MWCL' && paper.year === 2000
+    if (atom.norm === 'mwtl') return paper.venue === 'MWCL' && paper.year >= 2023
+    return paper._venueL === atom.norm || paper._venueAliases.includes(atom.norm)
   }
   const targetField = atom.field || defaultScope || 'all'
   if (targetField === 'doi') {
-    return paper._doi.indexOf(atom.raw.toLowerCase()) !== -1
+    const key = atom.raw.toLowerCase().replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '')
+    return paper._doi.includes(key) || paper.related?.alias === key || paper.arnumber === key
   }
   if (targetField === 'proc') {
-    return matchAtomInText(atom, paper._procs) || matchAtomInText(atom, paper._title)
+    return matchAtomInText(atom, paper._procs)
+  }
+  if (targetField === 'all') {
+    return (
+      matchAtomInText(atom, paper._title) ||
+      matchAtomInText(atom, paper._authors) ||
+      matchAtomInText(atom, paper._aff) ||
+      matchAtomInText(atom, paper._doi) ||
+      paper.arnumber === atom.raw || paper.related?.alias === atom.raw.toLowerCase() ||
+      matchAtomInText(atom, paper._tags)
+    )
   }
   return matchAtomInText(atom, getHaystack(paper, targetField))
 }
@@ -1361,7 +1585,7 @@ export function createDefaultFilters() {
     isRegex: false,
     venues: [], // [] = all; ['ISSCC'] / ['CICC'] / ['JSSC']
     yearRange: [2000, 2026],
-    hideNonTech: true, // DEFAULT ON -> 17,471 technical papers
+    hideNonTech: true,
     tutorialOnly: false,
     eaOnly: false,
     volTypes: [],
@@ -1481,7 +1705,7 @@ function matchTagList(paperTags, selectedArr, selectedSet, mode) {
 }
 
 /**
- * Single-pass filter + exact disjunctive facet accumulation (17,923 rows in <8 ms).
+ * Single-pass filter + exact disjunctive facet accumulation.
  */
 export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) {
   const pq = parsedQuery || parseQuery(filters.query, filters.isRegex)
@@ -1507,8 +1731,10 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
   const subtagMode = filters.subtagMode || 'or'
   const procMode = filters.procMode || 'or'
 
-  const venueCounts = { ISSCC: 0, CICC: 0, JSSC: 0 }
-  const matchedVenueCounts = { ISSCC: 0, CICC: 0, JSSC: 0 }
+  const venues = db.venues || []
+  const nVenues = venues.length
+  const venueCountsArr = new Int32Array(nVenues)
+  const matchedVenueCountsArr = new Int32Array(nVenues)
   const topicCounts = new Int32Array(db.topics.length)
   const docTypeCounts = new Int32Array(db.docTypes.length)
   const subtagCounts = new Int32Array(db.subtags.length)
@@ -1519,11 +1745,8 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
   let tutorialCount = 0
   let eaCount = 0
 
-  const brushByVenueYear = {
-    ISSCC: new Array(27).fill(0),
-    CICC: new Array(27).fill(0),
-    JSSC: new Array(27).fill(0),
-  }
+  const brushByVenueYearArr = new Array(nVenues)
+  for (let v = 0; v < nVenues; v++) brushByVenueYearArr[v] = new Int32Array(27)
 
   const matched = []
   const F_VENUE = 1
@@ -1558,12 +1781,13 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
     if (procSet && !matchTagList(p.process, filters.procs, procSet, procMode)) fail |= F_PROC
     if (affSet && !affSet[p.norm_aff]) fail |= F_AFF
 
+    const vid = p.venueId
     if (fail === 0) {
       matched.push(p)
-      matchedVenueCounts[p.venue]++
+      matchedVenueCountsArr[vid]++
     }
-    if ((fail & ~F_VENUE) === 0) venueCounts[p.venue]++
-    if ((fail & ~F_YEAR) === 0) brushByVenueYear[p.venue][p.yearIdx]++
+    if ((fail & ~F_VENUE) === 0) venueCountsArr[vid]++
+    if ((fail & ~F_YEAR) === 0) brushByVenueYearArr[vid][p.yearIdx]++
     if ((fail & ~F_TOPIC) === 0) topicCounts[p.topicId]++
     if ((fail & ~(F_DOCTYPE | F_NONTECH)) === 0) {
       docTypeCounts[p.docTypeId]++
@@ -1581,6 +1805,16 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
       for (let pr = 0; pr < p.procIds.length; pr++) procCounts[p.procIds[pr]]++
     }
     if ((fail & ~F_AFF) === 0) normAffCounts[p.normAffId]++
+  }
+
+  const venueCounts = Object.create(null)
+  const matchedVenueCounts = Object.create(null)
+  const brushByVenueYear = Object.create(null)
+  for (let v = 0; v < nVenues; v++) {
+    const code = venues[v]
+    venueCounts[code] = venueCountsArr[v]
+    matchedVenueCounts[code] = matchedVenueCountsArr[v]
+    brushByVenueYear[code] = Array.from(brushByVenueYearArr[v])
   }
 
   return {
@@ -1619,7 +1853,7 @@ export function sortPapers(rows, sortBy, sortDir, parsedQuery = null, scope = 'a
   copy.sort((a, b) => {
     let cmp = 0
     if (sortBy === 'year') cmp = a.year - b.year
-    else if (sortBy === 'venue') cmp = a.venueId - b.venueId
+    else if (sortBy === 'venue') cmp = a.venue.localeCompare(b.venue, 'en')
     else if (sortBy === 'title') {
       const ta = a._titleSort || a._title
       const tb = b._titleSort || b._title
@@ -1711,7 +1945,7 @@ export function computeZeroResultRecoveries(allRows, filters, userStore, parsedQ
   }
 
   if (filters.hideNonTech) {
-    tryCand('show-nontech', '显示社论与勘误', { hideNonTech: false })
+    tryCand('show-nontech', '显示非技术与重复项', { hideNonTech: false })
   }
   if (filters.yearRange[0] > 2000 || filters.yearRange[1] < 2026) {
     tryCand('all-years', '放宽年份至 2000–2026', { yearRange: [2000, 2026] })
@@ -1794,45 +2028,38 @@ export function computeZeroResultRecoveries(allRows, filters, userStore, parsedQ
 
 export function computeAnalytics(rows, db) {
   const years = Array.from({ length: 27 }, (_, i) => 2000 + i)
-  const byVenue = { ISSCC: 0, CICC: 0, JSSC: 0 }
-  const byVenueYear = {
-    ISSCC: new Array(27).fill(0),
-    CICC: new Array(27).fill(0),
-    JSSC: new Array(27).fill(0),
-  }
+  const venues = db.venues || []
+  const nVenues = venues.length
+  const byVenueArr = new Int32Array(nVenues)
+  const byVenueYearArr = new Array(nVenues)
+  for (let v = 0; v < nVenues; v++) byVenueYearArr[v] = new Int32Array(27)
   const totalByYear = new Array(27).fill(0)
   let recent3Count = 0
   let tutorialCount = 0
   let eaCount = 0
 
+  const nTopics = db.topics.length
+  const topicVenueFlat = new Int32Array(nTopics * nVenues)
   const topicBuckets = db.topics.map((tName, ti) => ({
     id: ti,
     name: tName,
     short: (TOPIC_META[tName] && TOPIC_META[tName].short) || tName,
     total: 0,
-    isscc: 0,
-    cicc: 0,
-    jssc: 0,
+    byVenue: {},
     byYear: new Array(27).fill(0),
   }))
 
   const nAffs = db.normAffs.length
   const affTot = new Int32Array(nAffs)
-  const affI = new Int32Array(nAffs)
-  const affC = new Int32Array(nAffs)
-  const affJ = new Int32Array(nAffs)
+  const affVenueFlat = new Int32Array(nAffs * nVenues)
 
   const nSub = db.subtags.length
   const subTot = new Int32Array(nSub)
-  const subI = new Int32Array(nSub)
-  const subC = new Int32Array(nSub)
-  const subJ = new Int32Array(nSub)
+  const subVenueFlat = new Int32Array(nSub * nVenues)
 
   const nProc = db.procs.length
   const prTot = new Int32Array(nProc)
-  const prI = new Int32Array(nProc)
-  const prC = new Int32Array(nProc)
-  const prJ = new Int32Array(nProc)
+  const prVenueFlat = new Int32Array(nProc * nVenues)
 
   const authorMap = new Map()
 
@@ -1845,49 +2072,57 @@ export function computeAnalytics(rows, db) {
     if (p.sectionId === 1) tutorialCount++
     if (p.is_ea) eaCount++
 
-    if (vId === 0) { byVenue.ISSCC++; byVenueYear.ISSCC[yIdx]++ }
-    else if (vId === 1) { byVenue.CICC++; byVenueYear.CICC[yIdx]++ }
-    else { byVenue.JSSC++; byVenueYear.JSSC[yIdx]++ }
+    byVenueArr[vId]++
+    byVenueYearArr[vId][yIdx]++
 
     const tb = topicBuckets[p.topicId]
     tb.total++
     tb.byYear[yIdx]++
-    if (vId === 0) tb.isscc++
-    else if (vId === 1) tb.cicc++
-    else tb.jssc++
+    topicVenueFlat[p.topicId * nVenues + vId]++
 
     const naId = p.normAffId
     affTot[naId]++
-    if (vId === 0) affI[naId]++
-    else if (vId === 1) affC[naId]++
-    else affJ[naId]++
+    affVenueFlat[naId * nVenues + vId]++
 
     for (let s = 0; s < p.subtagIds.length; s++) {
       const sid = p.subtagIds[s]
       subTot[sid]++
-      if (vId === 0) subI[sid]++
-      else if (vId === 1) subC[sid]++
-      else subJ[sid]++
+      subVenueFlat[sid * nVenues + vId]++
     }
 
     for (let pr = 0; pr < p.procIds.length; pr++) {
       const pid = p.procIds[pr]
       prTot[pid]++
-      if (vId === 0) prI[pid]++
-      else if (vId === 1) prC[pid]++
-      else prJ[pid]++
+      prVenueFlat[pid * nVenues + vId]++
     }
 
     if (p.is_tech) {
-      for (let ai = 0; ai < p.authorList.length; ai++) {
-        const name = p.authorList[ai]
+      // One paper per displayed name, even when initials coincide within the byline.
+      for (const name of new Set(p.authorList)) {
         if (EXCLUDED_AUTHORS[name]) continue
         let rec = authorMap.get(name)
-        if (!rec) { rec = [0, 0, 0, 0]; authorMap.set(name, rec) }
+        if (!rec) {
+          rec = new Int32Array(nVenues + 1)
+          authorMap.set(name, rec)
+        }
         rec[0]++
         rec[vId + 1]++
       }
     }
+  }
+
+  const sliceVenueObj = (flat, rowIdx) => {
+    const obj = {}
+    const base = rowIdx * nVenues
+    for (let v = 0; v < nVenues; v++) {
+      const val = flat[base + v]
+      if (val > 0) obj[venues[v]] = val
+    }
+    return obj
+  }
+
+  for (let ti = 0; ti < nTopics; ti++) {
+    topicBuckets[ti].byVenue = sliceVenueObj(topicVenueFlat, ti)
   }
 
   const affItems = []
@@ -1896,20 +2131,32 @@ export function computeAnalytics(rows, db) {
     if (tot === 0) continue
     const aname = db.normAffs[a]
     if (EXCLUDED_NORMAFFS[aname]) continue
-    affItems.push({ name: aname, total: tot, isscc: affI[a], cicc: affC[a], jssc: affJ[a] })
+    affItems.push({ name: aname, total: tot, _idx: a })
   }
   affItems.sort((x, y) => y.total - x.total || (x.name < y.name ? -1 : 1))
+  const topNormAffs = affItems.slice(0, 40).map((it) => ({
+    name: it.name,
+    total: it.total,
+    byVenue: sliceVenueObj(affVenueFlat, it._idx),
+  }))
 
-  const authorItems = []
+  const authorRaw = []
   authorMap.forEach((rec, name) => {
-    authorItems.push({ name, total: rec[0], isscc: rec[1], cicc: rec[2], jssc: rec[3] })
+    authorRaw.push({ name, total: rec[0], rec })
   })
-  authorItems.sort((x, y) => y.total - x.total || (x.name < y.name ? -1 : 1))
+  authorRaw.sort((x, y) => y.total - x.total || (x.name < y.name ? -1 : 1))
+  const topAuthors = authorRaw.slice(0, 40).map((it) => {
+    const byV = {}
+    for (let v = 0; v < nVenues; v++) {
+      if (it.rec[v + 1] > 0) byV[venues[v]] = it.rec[v + 1]
+    }
+    return { name: it.name, total: it.total, byVenue: byV }
+  })
 
   const topSubtags = []
   for (let sb = 0; sb < nSub; sb++) {
     if (subTot[sb] > 0) {
-      topSubtags.push({ name: db.subtags[sb], total: subTot[sb], isscc: subI[sb], cicc: subC[sb], jssc: subJ[sb] })
+      topSubtags.push({ name: db.subtags[sb], total: subTot[sb], byVenue: sliceVenueObj(subVenueFlat, sb) })
     }
   }
   topSubtags.sort((x, y) => y.total - x.total || (x.name < y.name ? -1 : 1))
@@ -1917,16 +2164,23 @@ export function computeAnalytics(rows, db) {
   const topProcs = []
   for (let pb = 0; pb < nProc; pb++) {
     if (prTot[pb] > 0) {
-      topProcs.push({ name: db.procs[pb], total: prTot[pb], isscc: prI[pb], cicc: prC[pb], jssc: prJ[pb] })
+      topProcs.push({ name: db.procs[pb], total: prTot[pb], byVenue: sliceVenueObj(prVenueFlat, pb) })
     }
   }
   topProcs.sort((x, y) => y.total - x.total || (x.name < y.name ? -1 : 1))
 
-  // Sort canonical 14 topics in descending volume (keeping all 14 rows for heatmap stability)
   const orderIdx = Object.fromEntries(TOPIC_DISPLAY_ORDER.map((n, i) => [n, i]))
   const topicsSorted = topicBuckets.slice().sort(
     (x, y) => y.total - x.total || (orderIdx[x.name] ?? 99) - (orderIdx[y.name] ?? 99)
   )
+
+  const byVenue = {}
+  const byVenueYear = {}
+  for (let v = 0; v < nVenues; v++) {
+    const code = venues[v]
+    byVenue[code] = byVenueArr[v]
+    byVenueYear[code] = Array.from(byVenueYearArr[v])
+  }
 
   return {
     total: rows.length,
@@ -1938,8 +2192,8 @@ export function computeAnalytics(rows, db) {
     tutorialCount,
     eaCount,
     topics: topicsSorted,
-    topNormAffs: affItems.slice(0, 40),
-    topAuthors: authorItems.slice(0, 40),
+    topNormAffs,
+    topAuthors,
     topSubtags,
     topProcs,
   }
@@ -1962,8 +2216,9 @@ export function toCSV(papers, userStore) {
   const headers = [
     '刊物', '年份', '分区', '卷/类型', '文献类型', 'Early Access',
     '页码', '论文标题', '作者', '规范机构', '原始第一作者机构',
-    '主题分类', 'IC细分标签', '工艺节点', 'DOI', 'DOI链接',
-    '阅读状态', '收藏', '个人笔记',
+    '主题分类', 'IC细分标签', '工艺节点', 'DOI', '题录链接',
+    '阅读状态', '收藏', '个人笔记', 'IEEE 文档号', '题录标识',
+    'IEEE 链接', '卷号', '期次', '出版物编号', '期编号', 'IEEE 日期原文',
   ]
   const lines = [headers.map(csvCell).join(',')]
   for (let i = 0; i < papers.length; i++) {
@@ -1987,11 +2242,19 @@ export function toCSV(papers, userStore) {
       p.topic,
       (p.subtags || []).join('; '),
       (p.process || []).join('; '),
-      doi,
+      p.hasDoi ? doi : '',
       p.doiUrl || `https://doi.org/${doi}`,
       STATUS_LABELS[st] || '未读',
       starred ? 'Yes' : 'No',
       note,
+      p.arnumber,
+      doi,
+      p.ieeeUrl,
+      p.volume,
+      p.issue,
+      p.publication_number,
+      p.is_number,
+      p.publication_date,
     ].map(csvCell).join(','))
   }
   return '\uFEFF' + lines.join('\r\n')
@@ -2018,6 +2281,13 @@ export function escapeBibTeX(value) {
   return s.replace(/[\\{}&%$#_^~]/g, (ch) => BIB_ESC_MAP[ch])
 }
 
+function escapeBibTitle(title) {
+  if (!title.includes('$') || title.split('$').length % 2 === 0) return escapeBibTeX(title)
+  return title.split(/(\$[^$]+\$)/g).map((part, i) =>
+    i % 2 && isTitleMath(part.slice(1, -1)) ? part : escapeBibTeX(part)
+  ).join('')
+}
+
 export function makeBibKey(paper, usedKeys) {
   const first = (paper.authorList && paper.authorList[0]) || ''
   const parts = first.trim().split(/[\s,]+/).filter(Boolean)
@@ -2039,35 +2309,79 @@ export function makeBibKey(paper, usedKeys) {
 
 function cleanBibPages(pg) {
   if (!pg) return ''
-  const m = String(pg).match(/(\d+\s*[-–—]\s*\d+)/)
-  if (m) return m[1].replace(/\s*[-–—]\s*/, '--')
-  return String(pg).trim()
+  const s = String(pg).trim().replace(/^Early Access \((.+)\)$/i, '$1').replace(/\s+vol\.\s*\d+$/i, '')
+  return /^\d+ pp\./i.test(s) ? s : s.replace(/[-–—]/g, '--')
+}
+
+function getBibVenueInfo(venue, year) {
+  const y = Number(year) || 2026
+  switch (venue) {
+    case 'JSSC':
+      return { isJournal: true, bib: 'IEEE Journal of Solid-State Circuits', ieee: 'IEEE J. Solid-State Circuits,' }
+    case 'OJ-SSCS':
+      return { isJournal: true, bib: 'IEEE Open Journal of the Solid-State Circuits Society', ieee: 'IEEE Open J. Solid-State Circuits Soc.,' }
+    case 'TCAS-I':
+      return y <= 2003
+        ? { isJournal: true, bib: 'IEEE Transactions on Circuits and Systems I: Fundamental Theory and Applications', ieee: 'IEEE Trans. Circuits Syst. I, Fundam. Theory Appl.,' }
+        : { isJournal: true, bib: 'IEEE Transactions on Circuits and Systems I: Regular Papers', ieee: 'IEEE Trans. Circuits Syst. I, Reg. Papers,' }
+    case 'TCAS-II':
+      return y <= 2003
+        ? { isJournal: true, bib: 'IEEE Transactions on Circuits and Systems II: Analog and Digital Signal Processing', ieee: 'IEEE Trans. Circuits Syst. II, Analog Digit. Signal Process.,' }
+        : { isJournal: true, bib: 'IEEE Transactions on Circuits and Systems II: Express Briefs', ieee: 'IEEE Trans. Circuits Syst. II, Exp. Briefs,' }
+    case 'TMTT':
+      return { isJournal: true, bib: 'IEEE Transactions on Microwave Theory and Techniques', ieee: 'IEEE Trans. Microw. Theory Techn.,' }
+    case 'MWCL':
+      if (y === 2000) return { isJournal: true, bib: 'IEEE Microwave and Guided Wave Letters', ieee: 'IEEE Microw. Guided Wave Lett.,' }
+      return y <= 2022
+        ? { isJournal: true, bib: 'IEEE Microwave and Wireless Components Letters', ieee: 'IEEE Microw. Wireless Compon. Lett.,' }
+        : { isJournal: true, bib: 'IEEE Microwave and Wireless Technology Letters', ieee: 'IEEE Microw. Wireless Technol. Lett.,' }
+    case 'JMW':
+      return { isJournal: true, bib: 'IEEE Journal of Microwaves', ieee: 'IEEE J. Microw.,' }
+    case 'ISSCC':
+      return { isJournal: false, bib: 'IEEE International Solid-State Circuits Conference (ISSCC)', ieee: 'in IEEE Int. Solid-State Circuits Conf. (ISSCC) Dig. Tech. Papers,' }
+    case 'CICC':
+      return { isJournal: false, bib: 'IEEE Custom Integrated Circuits Conference (CICC)', ieee: 'in Proc. IEEE Custom Integr. Circuits Conf. (CICC),' }
+    case 'VLSI':
+      return { isJournal: false, bib: 'IEEE Symposium on VLSI Technology and Circuits', ieee: 'in Proc. IEEE Symp. VLSI Technol. Circuits,' }
+    case 'VLSI-C':
+      return { isJournal: false, bib: 'Symposium on VLSI Circuits', ieee: 'in Symp. VLSI Circuits Dig. Tech. Papers,' }
+    case 'VLSI-T':
+      return { isJournal: false, bib: 'Symposium on VLSI Technology', ieee: 'in Symp. VLSI Technol. Dig. Tech. Papers,' }
+    case 'RFIC':
+      return { isJournal: false, bib: 'IEEE Radio Frequency Integrated Circuits Symposium (RFIC)', ieee: 'in Proc. IEEE Radio Freq. Integr. Circuits Symp. (RFIC),' }
+    case 'ESSERC':
+      return y <= 2023
+        ? { isJournal: false, bib: 'IEEE European Solid-State Circuits Conference (ESSCIRC)', ieee: 'in Proc. IEEE Eur. Solid-State Circuits Conf. (ESSCIRC),' }
+        : { isJournal: false, bib: 'IEEE European Solid-State Electronics Research Conference (ESSERC)', ieee: 'in Proc. IEEE Eur. Solid-State Electron. Res. Conf. (ESSERC),' }
+    case 'A-SSCC':
+      return { isJournal: false, bib: 'IEEE Asian Solid-State Circuits Conference (A-SSCC)', ieee: 'in Proc. IEEE Asian Solid-State Circuits Conf. (A-SSCC),' }
+    default:
+      return { isJournal: JOURNAL_VENUES.has(venue), bib: formatVenueAbbr(venue, y), ieee: `in ${formatVenueAbbr(venue, y)},` }
+  }
 }
 
 export function paperToBibTeX(paper, usedKeys) {
-  const isJournal = paper.venue === 'JSSC'
-  const entryType = isJournal ? 'article' : 'inproceedings'
+  const info = getBibVenueInfo(paper.venue, paper.year)
+  const entryType = info.isJournal ? 'article' : 'inproceedings'
   const key = makeBibKey(paper, usedKeys)
   const authorStr = paper.authorList.length
     ? paper.authorList.map(escapeBibTeX).join(' and ')
     : ''
   const fields = []
   if (authorStr) fields.push(`  author    = {${authorStr}}`)
-  fields.push(`  title     = {{${escapeBibTeX(paper.title)}}}`)
-  if (isJournal) {
-    fields.push('  journal   = {IEEE Journal of Solid-State Circuits}')
-  } else if (paper.venue === 'ISSCC') {
-    fields.push('  booktitle = {IEEE International Solid-State Circuits Conference (ISSCC)}')
+  fields.push(`  title     = {{${escapeBibTitle(paper.title)}}}`)
+  if (info.isJournal) {
+    fields.push(`  journal   = {${escapeBibTeX(info.bib)}}`)
   } else {
-    fields.push('  booktitle = {IEEE Custom Integrated Circuits Conference (CICC)}')
+    fields.push(`  booktitle = {${escapeBibTeX(info.bib)}}`)
   }
   fields.push(`  year      = {${paper.year}}`)
-  const bp = cleanBibPages(paper.pages)
+  if (paper.volume) fields.push(`  volume    = {${paper.volume}}`)
+  if (paper.issue) fields.push(`  number    = {${paper.issue}}`)
+  const bp = paper.is_ea ? '' : cleanBibPages(paper.pages)
   if (bp) fields.push(`  pages     = {${escapeBibTeX(bp)}}`)
-  if (paper.doi) {
-    fields.push(`  doi       = {${paper.doi}}`)
-    fields.push(`  url       = {https://doi.org/${paper.doi}}`)
-  }
+  if (paper.hasDoi) fields.push(`  doi       = {${paper.doi}}`)
+  fields.push(`  url       = {${paper.ieeeUrl || paper.doiUrl}}`)
   const notes = []
   if (paper.section === 'tutorial') notes.push(paper.vol_type || 'Tutorial / Short Course')
   if (paper.is_ea) notes.push('Early Access')
@@ -2095,18 +2409,21 @@ export function toIEEECitation(paper) {
   const parts = []
   const au = formatIEEEAuthors(paper.authorList)
   if (au) parts.push(`${au},`)
-  parts.push(`"${paper.title},"`)
-  if (paper.venue === 'JSSC') parts.push('IEEE J. Solid-State Circuits,')
-  else if (paper.venue === 'ISSCC') parts.push('in IEEE Int. Solid-State Circuits Conf. (ISSCC) Dig. Tech. Papers,')
-  else parts.push('in Proc. IEEE Custom Integr. Circuits Conf. (CICC),')
-  parts.push(`${paper.year}${paper.pages ? ',' : ''}`)
-  if (paper.pages) {
-    const pg = String(paper.pages).trim()
-    const m = pg.match(/(\d+)\s*[-–—]\s*(\d+)/)
-    const range = m ? `pp. ${m[1]}\u2013${m[2]}` : `p. ${pg}`
-    parts.push(paper.is_ea ? `${range} (Early Access),` : `${range},`)
+  parts.push(`"${formatCitationTitle(paper.title)},"`)
+  const info = getBibVenueInfo(paper.venue, paper.year)
+  parts.push(info.ieee)
+  if (paper.is_ea) parts.push('Early Access,')
+  if (!info.isJournal) parts.push(`${paper.year},`)
+  if (paper.volume) parts.push(`vol. ${paper.volume},`)
+  if (paper.issue) parts.push(`no. ${paper.issue},`)
+  if (paper.pages && !paper.is_ea) {
+    const pages = paper.pages.replace(/\s+vol\.\s*\d+$/i, '')
+    parts.push(`${formatPageRange(pages)},`)
   }
-  if (paper.doi) parts.push(`doi: ${paper.doi}.`)
+  if (info.isJournal) parts.push(`${paper.publication_date || paper.year},`)
+  if (paper.isIeeeDocId) parts.push(`IEEE Xplore Doc. ${paper.arnumber}. [Online]. Available: ${paper.ieeeUrl}`)
+  else if (!paper.hasDoi) parts.push(`[Online]. Available: ${paper.doiUrl}`)
+  else parts.push(`doi: ${paper.doi}.`)
   return parts.join(' ').replace(/,\s*\./g, '.').replace(/\s+/g, ' ').trim()
 }
 
@@ -2127,7 +2444,15 @@ export function toJSON(papers, userStore) {
       topic: p.topic,
       subtags: p.subtags,
       process: p.process,
-      doi: p.doi,
+      recordId: p.doi,
+      doi: p.hasDoi ? p.doi : null,
+      ieeeArticleNumber: p.arnumber,
+      ieeeUrl: p.ieeeUrl,
+      volume: p.volume,
+      issue: p.issue,
+      publicationNumber: p.publication_number,
+      isNumber: p.is_number,
+      publicationDate: p.publication_date,
       doiUrl: p.doiUrl,
     }
     if (userStore) {
@@ -2139,7 +2464,7 @@ export function toJSON(papers, userStore) {
     return entry
   })
   return JSON.stringify({
-    schemaVersion: '2.0',
+    schemaVersion: '2.1',
     exportedAt: new Date().toISOString(),
     count: items.length,
     papers: items,
@@ -2262,10 +2587,10 @@ export function getSavedStats(store) {
   return { total: all.size, starred, want, reading, done, noted }
 }
 
-export function countActiveFilters(filters) {
+export function countActiveFilters(filters, totalVenues = 15) {
   let n = 0
   if (filters.query && filters.query.trim()) n++
-  if (filters.venues.length > 0 && filters.venues.length < 3) n += filters.venues.length
+  if (filters.venues.length > 0 && filters.venues.length < totalVenues) n += filters.venues.length
   if (filters.yearRange[0] > 2000 || filters.yearRange[1] < 2026) n++
   if (!filters.hideNonTech) n++
   if (filters.tutorialOnly) n++

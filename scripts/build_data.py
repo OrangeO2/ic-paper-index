@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""Build offline dataset `papers_data.js` for the IEEE Paper Explorer dashboard.
+"""Build sharded offline dataset (`data/manifest.js` + `data/venues/*.js`) for the
+IEEE IC & Microwave Paper Index (2000–2026).
 
-Covers ISSCC / CICC / JSSC (2000–2026) from the strictly READ-ONLY verified workbooks:
-  - ISSCC 2000-2026论文总览_核验修订版.xlsx  (5,787 annual + 229 tutorial = 6,016)
-  - CICC2000-2026论文总览_核验修订版.xlsx   (3,521 annual +  68 tutorial = 3,589)
-  - JSSC 2000-2026论文总览_核验修订版.xlsx   (8,318 annual, incl. 128 Early Access in 2026)
-  Grand total: 17,923 records.
+Supports 15 venues across Solid-State Circuits, VLSI, RF/Microwave, and Circuits & Systems:
+  Conferences (8): ISSCC, CICC, VLSI, VLSI-C, VLSI-T, ESSERC (ESSCIRC/ESSERC), A-SSCC, RFIC
+  Journals    (7): JSSC, OJ-SSCS, TCAS-I, TCAS-II, TMTT, MWCL (MGWL/MWCL/MWTL), JMW
 
-Never modifies any `.xlsx` source file. Writes UTF-8 LF `papers_data.js` assigning
-`window.PAPERS_DB = ...;` so local `file://` double-click opening and GitHub Pages
-static hosting work identically without CORS issues.
+Reads standardized canonical JSONL files from `--input-dir` (never modifies source files).
+Outputs:
+  - `data/manifest.js`         (`window.PAPERS_MANIFEST = ...;`)
+  - `data/venues/<shard>.js`   (`window.__PAPERS_SHARDS["<shard>"] = ...;`)
 
-Usage:
-  python scripts/build_data.py --input-dir ./workbooks --output ./data/papers_data.js
-  python scripts/build_data.py --audit
-  python scripts/build_data.py --audit-out path/to/audit.txt
+Every single generated JS file is guaranteed < 4.5 MiB (auto-splitting large venues if needed),
+keeping Git commits lean and 100% compatible with both GitHub Pages and double-click `file://`.
 """
 
 from __future__ import annotations
@@ -22,7 +20,6 @@ from __future__ import annotations
 import argparse
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
-import hashlib
 import html
 import json
 from pathlib import Path
@@ -31,48 +28,238 @@ import sys
 import unicodedata
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import openpyxl
-
 # ---------------------------------------------------------------------------
-# Paths & Expected Exact Counts
+# Paths, Venue Registry & Constants
 # ---------------------------------------------------------------------------
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_INPUT_DIR = REPO_ROOT / "workbooks"
-DEFAULT_OUT = REPO_ROOT / "data" / "papers_data.js"
+DEFAULT_LOCAL_CANON = REPO_ROOT.parent / "_ic_paper_index_src" / "data_canonical"
+DEFAULT_INPUT_DIR = DEFAULT_LOCAL_CANON if DEFAULT_LOCAL_CANON.exists() else (REPO_ROOT / "data_canonical")
+DEFAULT_OUT_DIR = REPO_ROOT / "data"
 
-WORKBOOK_FILENAMES = (
-    ("ISSCC", "ISSCC 2000-2026论文总览_核验修订版.xlsx"),
-    ("CICC", "CICC2000-2026论文总览_核验修订版.xlsx"),
-    ("JSSC", "JSSC 2000-2026论文总览_核验修订版.xlsx"),
-)
-
-EXPECTED_COUNTS = {
-    ("ISSCC", "annual"): 5787,
-    ("ISSCC", "tutorial"): 229,
-    ("CICC", "annual"): 3521,
-    ("CICC", "tutorial"): 68,
-    ("JSSC", "annual"): 8318,
-}
-EXPECTED_TOTAL = 17923
-EXPECTED_EA = 128
-MAX_SINGLE_FILE_BYTES = int(4.5 * 1024 * 1024)  # 4,718,592 bytes (4.5 MiB)
+MAX_SHARD_BYTES = int(4.2 * 1024 * 1024)  # 4.2 MiB hard ceiling (Git pre-commit is 5.0 MiB)
+SPLIT_TARGET_BYTES = int(3.7 * 1024 * 1024)  # split large venue if > 3.7 MiB
 
 YEAR_MIN = 2000
 YEAR_MAX = 2026
 YEARS = list(range(YEAR_MIN, YEAR_MAX + 1))
 
+# Ordered venue registry: defines display order, group, colors, aliases, citation metadata, and notes.
+VENUE_SPECS = (
+    # --- Conferences ---
+    {
+        "code": "ISSCC",
+        "slug": "isscc",
+        "group": "conference",
+        "label": "ISSCC",
+        "abbr": "IEEE ISSCC",
+        "fullName": "IEEE International Solid-State Circuits Conference",
+        "color": "#18181B",
+        "aliases": ["isscc"],
+        "omittedYears": [],
+        "priority": 1,
+        "note": "含官方 Tutorial 与 Short Course",
+    },
+    {
+        "code": "CICC",
+        "slug": "cicc",
+        "group": "conference",
+        "label": "CICC",
+        "abbr": "IEEE CICC",
+        "fullName": "IEEE Custom Integrated Circuits Conference",
+        "color": "#52525B",
+        "aliases": ["cicc"],
+        "omittedYears": [2016],
+        "priority": 2,
+        "note": "2016 年未举办（0 篇）；含官方 Tutorial",
+    },
+    {
+        "code": "VLSI",
+        "slug": "vlsi",
+        "group": "conference",
+        "label": "VLSI (22–26)",
+        "abbr": "IEEE Symp. VLSI Technol. Circuits",
+        "fullName": "IEEE Symposium on VLSI Technology and Circuits (2022–2026 合卷)",
+        "color": "#0F766E",
+        "aliases": ["vlsi", "vlsi-merged", "vlsi-all"],
+        "omittedYears": [],
+        "priority": 4,
+        "note": "2022 起 VLSI Circuits 与 VLSI Technology 合并为统一论文集",
+    },
+    {
+        "code": "VLSI-C",
+        "slug": "vlsi_c",
+        "group": "conference",
+        "label": "VLSI-C",
+        "abbr": "Symp. VLSI Circuits",
+        "fullName": "IEEE Symposium on VLSI Circuits (2000–2021 电路卷)",
+        "color": "#14B8A6",
+        "aliases": ["vlsi-c", "vlsic", "vlsi-all"],
+        "omittedYears": [],
+        "priority": 5,
+        "note": "2000–2021 独立电路分卷（2022 起并入 VLSI）",
+    },
+    {
+        "code": "VLSI-T",
+        "slug": "vlsi_t",
+        "group": "conference",
+        "label": "VLSI-T",
+        "abbr": "Symp. VLSI Technol.",
+        "fullName": "IEEE Symposium on VLSI Technology (2000–2021 工艺卷)",
+        "color": "#0D9488",
+        "aliases": ["vlsi-t", "vlsit", "vlsi-all"],
+        "omittedYears": [],
+        "priority": 6,
+        "note": "2000–2021 独立工艺器件分卷（2022 起并入 VLSI）",
+    },
+    {
+        "code": "RFIC",
+        "slug": "rfic",
+        "group": "conference",
+        "label": "RFIC",
+        "abbr": "IEEE RFIC Symp.",
+        "fullName": "IEEE Radio Frequency Integrated Circuits Symposium",
+        "color": "#C2410C",
+        "aliases": ["rfic"],
+        "omittedYears": [],
+        "priority": 7,
+        "note": "",
+    },
+    {
+        "code": "ESSERC",
+        "slug": "esserc",
+        "group": "conference",
+        "label": "ESSCIRC/ESSERC",
+        "abbr": "IEEE ESSCIRC / ESSERC",
+        "fullName": "IEEE European Solid-State Circuits / Electronics Research Conference",
+        "color": "#7C3AED",
+        "aliases": ["esserc", "esscirc"],
+        "omittedYears": [2020],
+        "priority": 8,
+        "note": "2000–2023 为 ESSCIRC（2020 因疫情停办），2024 起更名合并为 ESSERC",
+    },
+    {
+        "code": "A-SSCC",
+        "slug": "asscc",
+        "group": "conference",
+        "label": "A-SSCC",
+        "abbr": "IEEE A-SSCC",
+        "fullName": "IEEE Asian Solid-State Circuits Conference",
+        "color": "#6D28D9",
+        "aliases": ["a-sscc", "asscc"],
+        "omittedYears": [],
+        "priority": 9,
+        "note": "2005 年首届；2026 届论文集待上线 IEEE Xplore",
+    },
+    # --- Journals ---
+    {
+        "code": "JSSC",
+        "slug": "jssc",
+        "group": "journal",
+        "label": "JSSC",
+        "abbr": "IEEE J. Solid-State Circuits",
+        "fullName": "IEEE Journal of Solid-State Circuits",
+        "color": "#2563EB",
+        "aliases": ["jssc"],
+        "omittedYears": [],
+        "priority": 3,
+        "note": "含 Early Access 与编辑部/勘误记录",
+    },
+    {
+        "code": "OJ-SSCS",
+        "slug": "oj_sscs",
+        "group": "journal",
+        "label": "OJ-SSCS",
+        "abbr": "IEEE Open J. Solid-State Circuits Soc.",
+        "fullName": "IEEE Open Journal of the Solid-State Circuits Society",
+        "color": "#3B82F6",
+        "aliases": ["oj-sscs", "ojsscs"],
+        "omittedYears": [],
+        "priority": 10,
+        "note": "2021 年创刊；含 Early Access",
+    },
+    {
+        "code": "TCAS-I",
+        "slug": "tcas1",
+        "group": "journal",
+        "label": "TCAS-I",
+        "abbr": "IEEE Trans. Circuits Syst. I",
+        "fullName": "IEEE Transactions on Circuits and Systems I: Regular Papers",
+        "color": "#0284C7",
+        "aliases": ["tcas-i", "tcasi", "tcas1", "tcas-1"],
+        "omittedYears": [],
+        "priority": 11,
+        "note": "2000–2003 为 Fundamental Theory & Applications，2004 起为 Regular Papers",
+    },
+    {
+        "code": "TCAS-II",
+        "slug": "tcas2",
+        "group": "journal",
+        "label": "TCAS-II",
+        "abbr": "IEEE Trans. Circuits Syst. II",
+        "fullName": "IEEE Transactions on Circuits and Systems II: Express Briefs",
+        "color": "#0EA5E9",
+        "aliases": ["tcas-ii", "tcasii", "tcas2", "tcas-2"],
+        "omittedYears": [],
+        "priority": 12,
+        "note": "2000–2003 为 Analog & Digital Signal Processing，2004 起为 Express Briefs",
+    },
+    {
+        "code": "TMTT",
+        "slug": "tmtt",
+        "group": "journal",
+        "label": "TMTT",
+        "abbr": "IEEE Trans. Microw. Theory Techn.",
+        "fullName": "IEEE Transactions on Microwave Theory and Techniques",
+        "color": "#DC2626",
+        "aliases": ["tmtt", "mtt"],
+        "omittedYears": [],
+        "priority": 13,
+        "note": "含 Early Access",
+    },
+    {
+        "code": "MWCL",
+        "slug": "mwcl",
+        "group": "journal",
+        "label": "MWCL/MWTL",
+        "abbr": "IEEE Microw. Wireless Technol. Lett.",
+        "fullName": "IEEE Microwave and Wireless Components / Technology Letters",
+        "color": "#EA580C",
+        "aliases": ["mwcl", "mwtl", "mgwl"],
+        "omittedYears": [],
+        "priority": 14,
+        "note": "2000 为 MGWL，2001–2022 为 MWCL，2023 起更名 MWTL",
+    },
+    {
+        "code": "JMW",
+        "slug": "jmw",
+        "group": "journal",
+        "label": "JMW",
+        "abbr": "IEEE J. Microw.",
+        "fullName": "IEEE Journal of Microwaves",
+        "color": "#E11D48",
+        "aliases": ["jmw"],
+        "omittedYears": [],
+        "priority": 15,
+        "note": "2021 年创刊；含 Early Access",
+    },
+)
+
+VENUE_BY_CODE = {v["code"]: v for v in VENUE_SPECS}
+VENUE_RANK = {v["code"]: i for i, v in enumerate(VENUE_SPECS)}
+
 CANONICAL_TOPICS = (
-    "ADC/DAC与数据转换",
-    "PLL/DLL与时钟/频率合成",
-    "高速IO/SerDes与收发链路",
-    "存储器",
     "RF射频/功放/混频器",
+    "天线/微波无源/电磁",
     "滤波器",
+    "PLL/DLL与时钟/频率合成",
+    "ADC/DAC与数据转换",
+    "高速IO/SerDes与收发链路",
     "电源管理/电压转换",
+    "模拟电路基础",
+    "存储器",
     "处理器/DSP/数字逻辑",
     "图像传感器/成像",
-    "模拟电路基础",
     "传感器/MEMS/生物医疗",
     "器件/工艺/建模/可靠性",
     "编辑部/索引/更正/评论",
@@ -84,10 +271,13 @@ NON_TECHNICAL_DOC_TYPES = frozenset({
     "更正与勘误",
     "评论与回复",
     "撤稿声明(Notice of Violation)",
+    "关注声明", "移除通知", "撤稿通知", "违反出版原则的通知", "已撤稿原文",
+    "研讨会议程", "主席致辞", "专题讨论", "分会介绍", "审稿人名单",
+    "专利题录汇编", "跨刊题录汇编", "人物访谈", "联合场次另卷题录",
+    "同页重复题录", "已有正式版的早期题录",
+    "主编短文", "期末同题短文", "跨年重收题录", "纪念文章",
 })
 
-# Upstream IEEE non-person author array artifacts (excluded only from topAuthors stats;
-# verbatim `authors` field in every record is untouched).
 NON_PERSON_AUTHORS = frozenset({
     "Reality Labs",
     "Meta",
@@ -106,20 +296,16 @@ _HTML_TAG_RE = re.compile(
 
 
 def normalize_for_match(title: str) -> str:
-    """Return case-preserved normalized title for regex matching (preserves GaN/SiC case)."""
     if not title:
         return ""
     s = html.unescape(str(title))
     s = unicodedata.normalize("NFKC", s)
     s = _HTML_TAG_RE.sub(" ", s)
-    # Fix inline TeX micron notation e.g. ".18\mu\mathrm{m}$" -> "0.18um", "0.35-μhboxm" -> "0.35-um"
     s = _TEX_MU_M_RE.sub("um", s)
     s = re.sub(r"[uμµ]hboxm\b", "um", s)
     s = re.sub(r"(?<![0-9])\.(\d+)\s*(?:[uμµ]m)\b", r"0.\1um", s)
     s = _DASH_RE.sub("-", s)
-    # Strip leading ISSCC session paper number like "14.1 " or "24.10 "
     s = re.sub(r"^\s*\d{1,2}\.\d{1,2}\s+(?=[A-Za-z0-9\"'(])", "", s)
-    # Preserve Greek delta/sigma as ASCII words while keeping case elsewhere
     s = (
         s.replace("ΣΔ", " Sigma-Delta ")
         .replace("ΔΣ", " Delta-Sigma ")
@@ -136,58 +322,26 @@ def normalize_for_match(title: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Process Node & Technology Family Extraction (strict, zero optical-wavelength leaks)
+# Process Node & Technology Family Extraction (strict, zero optical leaks)
 # ---------------------------------------------------------------------------
 
-# Canonical silicon process node allowlist (in nanometers).
-# Optical wavelengths (400-1600nm, e.g. 635/700/830/850/905/940/1000/1310/1400/1550nm)
-# are completely absent from this allowlist AND additionally blocked by context rules.
-_NM_NODE_ALLOWLIST = {
-    2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 15, 16, 18, 19, 20, 22, 24, 28,
-    30, 32, 34, 40, 45, 50, 55, 56, 65, 70, 80, 90, 110, 120, 130, 150, 180, 250, 350,
-}
-
-# Only map canonical µm process nodes to unified nm labels.
 _UM_TO_NM = {
-    "0.1": 100,
-    "0.10": 100,
-    "0.11": 110,
-    "0.12": 120,
-    "0.13": 130,
-    "0.14": 140,
-    "0.15": 150,
-    "0.153": 150,
-    "0.16": 160,
-    "0.18": 180,
-    "0.2": 200,
-    "0.20": 200,
-    "0.22": 220,
-    "0.24": 240,
-    "0.25": 250,
-    "0.3": 300,
-    "0.30": 300,
-    "0.35": 350,
-    "0.4": 400,
-    "0.40": 400,
-    "0.5": 500,
-    "0.50": 500,
-    "0.6": 600,
-    "0.60": 600,
-    "0.8": 800,
-    "0.80": 800,
+    "0.1": 100, "0.10": 100, "0.11": 110, "0.12": 120, "0.13": 130,
+    "0.14": 140, "0.15": 150, "0.153": 153, "0.16": 160, "0.18": 180,
+    "0.2": 200, "0.20": 200, "0.22": 220, "0.24": 240, "0.25": 250,
+    "0.3": 300, "0.30": 300, "0.35": 350, "0.4": 400, "0.40": 400,
+    "0.5": 500, "0.50": 500, "0.6": 600, "0.60": 600, "0.65": 650, "0.7": 700,
+    "0.8": 800, "0.80": 800, "1": 1000,
 }
 
-# Canonical display bucket mapping (collapse rare memory-only intermediate nodes only
-# if desired; here we emit the clean exact nodes requested + common IEEE nodes >= 3 hits).
 _PRIMARY_NM_NODES = {
     2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 22, 28, 32, 40, 45, 55, 65, 90,
     110, 120, 130, 150, 180, 250, 350, 500, 600, 800,
 }
 
 _NM_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*-?\s*nm\b", re.I)
-_UM_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9.])(0\.\d+)\s*-?\s*[uμµ]m\b", re.I)
+_UM_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9.])(0\.\d+|1)\s*-?\s*[uμµ]m\b", re.I)
 
-# Negative trailing context: optical wavelengths, displacement/resolution, pixel pitch, area, etc.
 _NON_NODE_AFTER_RE = re.compile(
     r"^\s*-?\s*(?:"
     r"wavelengths?|spectral|optical\s+(?:band|range|window|spectrum)|band\b|laser|leds?|light|"
@@ -195,60 +349,56 @@ _NON_NODE_AFTER_RE = re.compile(
     r"pitches?|pixels?|thick(?:ness)?|spacings?|steps?|diameters?|radi(?:us|i)|gaps?|widths?|"
     r"displacements?|range\b|deflections?|cells?\s+area|²|\^2|2\b|x\s*\d|×\s*\d|unit\s+pixels?|"
     r"full-?depth|trench|sub-?pixels?|backside|micro-?bumps?|bumps?|pads?|vias?|lines?\s+width|"
-    r"bond|pitch-?matched|concentration|molar"
+    r"bond|pitch-?matched|concentration|molar|roughness|gate\s+pitch|metal\s+pitch|half-?pitch|"
+    r"fin\s+pitch|film|layer|oxide|spacer|channel\s+thickness|eot\b"
     r")",
     re.I,
 )
-_OPTICAL_BEFORE_RE = re.compile(
-    r"(?:wavelength|spectral|at|from|of|\d+\s*/\s*)\s*$",
-    re.I,
-)
+_OPTICAL_BEFORE_RE = re.compile(r"(?:wavelength|spectral|at|from|of|\d+\s*/\s*)\s*$", re.I)
 _UM_PROCESS_CTX_RE = re.compile(
-    r"\b(?:cmos|bicmos|bcd|bcdmos|soi|fd-?soi|sige|gaas|inp|gan|hemt|hbt|dhbt|mosfet|process|"
+    r"\b(?:cmos|bicmos|bcd|bcdmos|soi|fd-?soi|sige|gaas|inp|gan|hemt|phemt|mhemt|hbt|dhbt|mosfet|process|"
     r"technology|technologies|foundry|digital\s+process|standard|bulk|triple-?well|high-?voltage|"
     r"hv|epi|flash|sram|dram|fram|mram|pram|rram|reram|nand|nor|sti|nvm|rom|embedded|logic|"
-    r"copper|cu|metal|dpdm|poly|dm|dmos|ldmos|jfet|fet|tft)\b",
+    r"copper|cu|metal|dpdm|poly|dm|dmos|ldmos|jfet|fet|tft|mmic)\b",
     re.I,
 )
 
-# Technology families (ordered cleanly; case-sensitive where required!)
 _PROC_FAMILY_RULES: Sequence[Tuple[str, re.Pattern, Optional[re.Pattern]]] = (
+    ("CFET", re.compile(r"\b(?:cfets?|complementary\s+fet|3dsfet)\b", re.I), None),
+    ("GAA", re.compile(r"\b(?:GAA|GAAFETs?|GAA-NS|gate[- ]all[- ]around)\b", re.I), None),
+    ("Nanosheet", re.compile(r"\bnanosheets?\b", re.I), None),
     ("FinFET", re.compile(r"\bfinfets?\b", re.I), None),
-    ("GAA", re.compile(r"\b(?:GAA|GAAFETs?|GAA-NS|gate-all-around|nanosheets?)\b", re.I), None),
-    (
-        "FD-SOI",
-        re.compile(r"\b(?:fd-?soi|utbb[\-\s]?soi|etsoi|fully[- ]depleted\s+(?:extremely\s+thin\s+)?soi)\b", re.I),
-        None,
-    ),
-    (
-        "SOI",
-        re.compile(r"\b(?:pd-?soi|soi|silicon-on-insulator|gan-on-soi|rf-?soi|sos\s+cmos|silicon-on-sapphire)\b", re.I),
-        None,
-    ),
-    ("BCD", re.compile(r"\b(?:bcd|bcdmos|bipolar-cmos-dmos)\b", re.I), None),
-    # Case-sensitive GaN (excludes all-caps GAN neural-network accelerators!)
-    (
-        "GaN",
-        re.compile(r"\b(?:GaN|AlGaN|InGaN)(?:[-/](?:on[-/])?(?:Si|SiC|SOI|HEMTs?|FETs?|ICs?))?\b"),
-        re.compile(r"\bgenerative\s+adversarial\b", re.I),
-    ),
-    # Case-sensitive SiC (excludes all-caps SIC = Self-Interference Cancellation!)
-    (
-        "SiC",
-        re.compile(r"\b(?:(?:\dH-)?SiC|silicon\s+carbide)\b"),
-        re.compile(r"\bself-?interference\s+cancellation\b", re.I),
-    ),
+    ("FD-SOI", re.compile(r"\b(?:fd-?soi|utbb[\-\s]?soi|etsoi|fully[- ]depleted\s+(?:extremely\s+thin\s+)?soi)\b", re.I), None),
+    ("SOI", re.compile(r"\b(?:pd-?soi|soi|silicon-on-insulator|gan-on-soi|rf-?soi|sos\s+cmos|silicon-on-sapphire)\b", re.I), None),
+    ("BCD", re.compile(r"\b(?:bcd|bcdmos|bipolar-cmos-dmos)\b", re.I), re.compile(r"\bBCD\s+adders?\b", re.I)),
+    ("GaN", re.compile(r"\b(?:GaN|AlGaN|InGaN)(?:[-/](?:on[-/])?(?:Si|SiC|SOI|HEMTs?|FETs?|ICs?|MMICs?))?\b"), re.compile(r"\bgenerative\s+adversarial\b", re.I)),
+    ("SiC", re.compile(r"\b(?:(?:\dH-)?SiC|silicon\s+carbide)\b"), re.compile(r"\bself-?interference\s+cancellation\b", re.I)),
+    ("Ga2O3", re.compile(r"\b(?:Ga2O3|β-Ga2O3|gallium\s+oxide)\b", re.I), None),
     ("SiGe", re.compile(r"\bSiGe\b"), None),
     ("BiCMOS", re.compile(r"\bbicmos\b", re.I), None),
-    ("GaAs", re.compile(r"\b(?:GaAs|InGaAs|AlGaAs)\b"), None),
+    ("GaAs", re.compile(r"\bGaAs\b"), None),
+    ("InGaAs", re.compile(r"\bInGaAs\b"), None),
+    ("AlGaAs", re.compile(r"\bAlGaAs\b"), None),
     ("InP", re.compile(r"\bInP\b"), None),
+    ("HEMT / pHEMT", re.compile(r"\b(?:p?hemts?|mhemts?)\b", re.I), None),
+    ("HBT / DHBT", re.compile(r"\b(?:d?hbts?)\b", re.I), None),
+    ("IGZO / 氧化物半导体", re.compile(r"\b(?:a-?igzo|igzo|in2o3|ito\s+tfts?|oxide\s+semiconductor|zno\s+(?:fet|tft|channel))\b", re.I), None),
+    ("2D 材料", re.compile(r"\b(?:mos2|wse2|ws2|graphene|2-?d\s+(?:materials?|transistors?|fets?|nmos|pmos|channels?))\b", re.I), None),
+    ("CNT / 碳纳米管", re.compile(r"\b(?:cnts?|cntfets?|cnfets?|carbon[- ]nanotubes?)\b", re.I), None),
+    ("LTCC / LCP", re.compile(r"\b(?:ltcc|htcc|lcp\s+(?:substrate|package|antenna|filter|interconnect)|liquid\s+crystal\s+polymer)\b", re.I), None),
     ("LDMOS / HV", re.compile(r"\b(?:ldmos|hv-?cmos|high-?voltage\s+cmos|dmos)\b", re.I), None),
     ("CMOS", re.compile(r"\b(?:cmos|rf-?cmos|rfcmos|cryo-?cmos|hv-?cmos|bcdmos)\b", re.I), None),
 )
 
 
+_DEVICE_SIZE_BEFORE = re.compile(
+    r"(?:\b(?:channel length|gate length|fin width|lg|wfin)\s*(?:of|=|~|:)?\s*|\bbeyond (?:the )?|\bsub[- ])$", re.I
+)
+_DEVICE_SIZE_AFTER = re.compile(r"^[ -]*(?:(?:gate|channel)[ -]?length|lg)\b", re.I)
+_EXPLICIT_PROCESS = re.compile(r"^[ -]*(?:(?:bulk|digital|analog|rf|standard|low[- ]power)[ -]+)?(?:cmos|bicmos|finfets?|fd-?soi|soi|technology node)\b", re.I)
+
+
 def extract_process(title: str, doc_type: str) -> List[str]:
-    """Extract canonical silicon process nodes and technology families from title."""
     if doc_type in NON_TECHNICAL_DOC_TYPES:
         return []
     s = normalize_for_match(title)
@@ -258,46 +408,43 @@ def extract_process(title: str, doc_type: str) -> List[str]:
     found_nodes: List[int] = []
     seen_nodes = set()
 
-    # 1. Explicit nm tokens
     for m in _NM_TOKEN_RE.finditer(s):
         num_str = m.group(1)
         if "." in num_str:
-            continue  # reject 0.6nm resolution, 0.18nm IEEE typo, etc.
-        val = int(num_str)
-        if val not in _PRIMARY_NM_NODES:
             continue
+        val = int(num_str)
         after = s[m.end(): m.end() + 40]
         before = s[max(0, m.start() - 32): m.start()]
+        if _DEVICE_SIZE_BEFORE.search(before) or _DEVICE_SIZE_AFTER.search(after):
+            continue
+        if val not in _PRIMARY_NM_NODES and not (1 <= val <= 1000 and _EXPLICIT_PROCESS.search(after)):
+            continue
         if _NON_NODE_AFTER_RE.search(after):
             continue
         if _OPTICAL_BEFORE_RE.search(before):
-            # Allow "at 28nm" only if process keyword follows, reject "at 600/700nm"
             if re.search(r"\d+\s*/\s*$", before) or re.search(r"wavelength|spectral", before, re.I):
                 continue
-        # Reject wavelength ranges like "500-to-830nm" (and 500nm alone in optical context)
         if val >= 500 and re.search(r"\b(?:optical|wavelength|spectrometer|fluorescence|photodiode|ppg|laser|led|photon)\b", s, re.I):
             continue
-        # Reject sub-50nm displacement/resolution in sensor titles without process keyword nearby
-        if re.search(r"\b(?:wavelength|displacement|surface\s+roughness)\b", s[max(0, m.start() - 30): m.end() + 30], re.I):
+        if re.search(r"\b(?:wavelength|displacement|surface\s+roughness|thickness|pitch)\b", s[max(0, m.start() - 30): m.end() + 30], re.I):
             continue
         if val not in seen_nodes:
             seen_nodes.add(val)
             found_nodes.append(val)
 
-    # 2. Explicit 0.x µm tokens mapped to canonical nm (e.g. 0.13µm -> 130nm, 0.18µm -> 180nm)
     for m in _UM_TOKEN_RE.finditer(s):
         raw_num = m.group(1)
         val = _UM_TO_NM.get(raw_num)
-        if val is None or val not in _PRIMARY_NM_NODES:
-            continue
         after = s[m.end(): m.end() + 40]
+        if val is None or (val not in _PRIMARY_NM_NODES and not _EXPLICIT_PROCESS.search(after)):
+            continue
+        if _DEVICE_SIZE_BEFORE.search(s[max(0, m.start() - 32):m.start()]) or _DEVICE_SIZE_AFTER.search(after):
+            continue
         if _NON_NODE_AFTER_RE.search(after):
             continue
-        # For >= 0.4µm (e.g. 0.5µm, 0.6µm, 0.8µm), require a process context word within title
-        # so image-sensor sub-micron pixel sizes (e.g. "0.5µm-pitch") never leak!
         if val >= 400:
             local = s[max(0, m.start() - 25): m.end() + 45]
-            if re.search(r"\b(?:pixel|pitch|photodiode|trench|diode|cell\s+size|mpixel|megapixel)\b", local, re.I):
+            if re.search(r"\b(?:pixel|pitch|photodiode|trench|diode|cell\s+size|mpixel|megapixel|thickness|width|gap)\b", local, re.I):
                 continue
             if not _UM_PROCESS_CTX_RE.search(local):
                 continue
@@ -305,22 +452,17 @@ def extract_process(title: str, doc_type: str) -> List[str]:
             seen_nodes.add(val)
             found_nodes.append(val)
 
-    # Sort numeric nodes ascending (e.g. 3nm before 6nm)
     out = [f"{n}nm" for n in sorted(found_nodes)]
 
-    # 3. Technology family keywords
     has_fdsoi = False
     for label, rx, neg_rx in _PROC_FAMILY_RULES:
         if label == "SOI" and has_fdsoi:
-            # Avoid emitting redundant generic SOI when FD-SOI is explicitly present
-            # unless a second distinct non-FD SOI appears (e.g. GaN-on-SOI)
             if not re.search(r"\b(?:pd-?soi|gan-on-soi|rf-?soi)\b", s, re.I):
                 continue
         if rx.search(s):
             if neg_rx is not None and neg_rx.search(s):
                 continue
             if label == "CMOS":
-                # Keep CMOS when explicitly present (not already implied only via bcdmos)
                 if not re.search(r"\b(?:cmos|rf-?cmos|rfcmos|cryo-?cmos|hv-?cmos)\b", s, re.I):
                     continue
             if label == "FD-SOI":
@@ -331,21 +473,20 @@ def extract_process(title: str, doc_type: str) -> List[str]:
 
 
 # ---------------------------------------------------------------------------
-# Fine-grained IC Sub-tags (41 canonical tags, word-boundary-safe, audited)
+# Fine-grained IC / RF / Microwave / CAS / VLSI Sub-tags (53 canonical tags)
 # ---------------------------------------------------------------------------
 
 def _rx(pattern: str, flags: int = re.I) -> re.Pattern:
     return re.compile(pattern, flags)
 
 
-# Tuple: (label, positive_patterns, optional_negative_pattern)
 SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] = (
     # --- Power Management / Analog / WPT ---
     (
         "WPT / 无线供电",
         (
-            _rx(r"\bwireless\s+power(?!\s+amplifier)(?:\s+(?:transfer|transmission|delivery|receiver|transmitter|rx|tx|link|and\s+data|charging|harvesting|supply|system|ic|soc))?\b"),
-            _rx(r"\b(?:wpt|ipt|inductive\s+power(?:\s+(?:transfer|link|delivery|receiver|transmission))?|resonant\s+wireless\s+power|wireless\s+charging|wireless\s+battery\s+charg\w*|inductive\s+(?:charging|telemetry|link\s+power)|capacitive\s+power\s+transfer|acoustic\s+power\s+transfer|ultrasonic\s+power\s+(?:transfer|delivery|receiver|link)|wireless\s+power\s+and\s+data|simultaneous\s+wireless\s+information\s+and\s+power|swipt|qi[- ]compliant)\b"),
+            _rx(r"\bwireless[- ]+power(?![- ]+amplifier)\b"),
+            _rx(r"\b(?:wpt|ipt|inductive\s+power(?:\s+(?:transfer|link|delivery|receiver|transmission))?|resonant\s+wireless\s+power|wireless\s+charging|wireless\s+battery\s+charg\w*|inductive\s+(?:charging|telemetry|link\s+power)|capacitive\s+power\s+transfer|acoustic\s+power\s+transfer|ultrasonic\s+power\s+(?:transfer|delivery|receiver|link)|wireless\s+power\s+and\s+data|simultaneous\s+wireless\s+information\s+and\s+power|swipt|qi[- ]compliant|rectennas?)\b"),
             _rx(r"\bremotely[- ]powered\b|\bwirelessly[- ]powered\b|\binductively[- ]powered\b|\bultrasonically[- ]powered\b"),
         ),
         None,
@@ -353,7 +494,7 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
     (
         "Rectifier / 整流器",
         (
-            _rx(r"\b(?:rectifiers?|rectifying|rectification|ac[\-/]dc\s+(?:converters?|power)|ac-to-dc|sshi|sshc|s-?sshi|p-?sshi|sece|bias-?flip|flipping-?capacitor\s+rectifier|regulating\s+rectifier|active\s+rectifier|synchronous\s+rectifier|reconfigurable\s+resonant\s+regulating|r3\s+rectifier|voltage\s+doubler\s+rectifier)\b"),
+            _rx(r"\b(?:rectifiers?|rectifying|rectification|rectennas?|ac[\-/]dc\s+(?:converters?|power)|ac-to-dc|sshi|sshc|s-?sshi|p-?sshi|sece|bias-?flip|flipping-?capacitor\s+rectifier|regulating\s+rectifier|active\s+rectifier|synchronous\s+rectifier|reconfigurable\s+resonant\s+regulating|r3\s+rectifier|voltage\s+doubler\s+rectifier)\b"),
         ),
         None,
     ),
@@ -393,6 +534,13 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
         None,
     ),
     (
+        "电力电子 / 逆变器 / 电机",
+        (
+            _rx(r"\b(?:grid-?connected\s+(?:inverters?|converters?)|three-?phase\s+(?:inverters?|converters?|rectifiers?|pfc)|power\s+inverters?|photovoltaic\s+inverters?|microgrids?|motor\s+drives?|pmsm\b|bldc\b|dc[\-/]ac\s+(?:inverters?|converters?)|modular\s+multilevel\s+converters?|mmc\b|dual\s+active\s+bridge)\b"),
+        ),
+        None,
+    ),
+    (
         "基准源 / Bandgap",
         (
             _rx(r"\b(?:bandgap(?:\s+voltage)?(?:\s+references?)?|bgrs?|voltage\s+references?|current\s+references?|vref\b|sub-?bandgap|(?:ptat|ctat)\s+(?:voltage|current)?\s*(?:references?|generators?|sources?)|curvature[- ]compensated\s+(?:bandgap|reference)|temperature-?compensated\s+(?:voltage|current)\s+references?|brokaw|resistor-?less\s+(?:voltage|current|bandgap)\s+references?)\b"),
@@ -409,7 +557,14 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
     (
         "运放 / 缓冲器",
         (
-            _rx(r"\b(?:op-?amps?|opamps?|operational\s+amplifiers?|otas?|operational\s+transconductance\s+amplifiers?|instrumentation\s+amplifiers?|in-?amps?|ias?\s+with\s+chopper|chopper(?:-stabilized)?\s+(?:amplifiers?|op-?amps?|otas?|instrumentation)|auto-?zero(?:ing)?\s+(?:amplifiers?|op-?amps?)|ring\s+amplifiers?|ringamps?|current-?sense\s+amplifiers?|programmable-?gain\s+amplifiers?|pgas?|variable-?gain\s+amplifiers?|unity-?gain\s+buffers?|reference\s+buffers?|input\s+buffers?|analog\s+buffers?|rail-?to-?rail\s+(?:op-?amps?|amplifiers?|buffers?)|class-?ab\s+(?:op-?amps?|otas?|buffers?|amplifiers?)|miller[- ]compensated)\b"),
+            _rx(r"\b(?:op-?amps?|opamps?|operational\s+amplifiers?|otas?|operational\s+transconductance\s+amplifiers?|instrumentation\s+amplifiers?|in-?amps?|ias?\s+with\s+chopper|chopper(?:-stabilized)?\s+(?:amplifiers?|op-?amps?|otas?|instrumentation)|auto-?zero(?:ing)?\s+(?:amplifiers?|op-?amps?)|ring\s+amplifiers?|ringamps?|current-?sense\s+amplifiers?|programmable-?gain\s+amplifiers?|pgas?|variable-?gain\s+amplifiers?|unity-?gain\s+buffers?|reference\s+buffers?|input\s+buffers?|analog\s+buffers?|rail-?to-?rail\s+(?:op-?amps?|amplifiers?|buffers?)|class-?ab\s+(?:op-?amps?|otas?|buffers?|amplifiers?)|miller[- ]compensated|current\s+conveyors?|ccii\b)\b"),
+        ),
+        None,
+    ),
+    (
+        "非线性 / 混沌 / 忆阻电路",
+        (
+            _rx(r"\b(?:chaotic\s+(?:circuits?|oscillators?|systems?|attractors?|maps?|generators?)|hyperchaotic|chua'?s?\s+circuit|scroll\s+attractors?|memristive\s+(?:circuits?|oscillators?|systems?|chaotic|neural|networks?)|memristors?\s+(?:emulator|circuit|oscillator|bridge)|fractional-?order\s+(?:circuits?|oscillators?|capacitors?|inductors?|filters?|systems?)|bifurcation)\b"),
         ),
         None,
     ),
@@ -453,7 +608,7 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
     (
         "VCO / 振荡器",
         (
-            _rx(r"\b(?:vcos?|dcos?|ncos?|qvcos?|rtwos?|oscillators?|crystal\s+oscillators?|xo\b|tcxo|vcxo|mems\s+oscillators?|lc-?vco|ring-?vco|ring\s+oscillators?|relaxation\s+oscillators?|harmonic\s+oscillators?|colpitts|class-[cf]\s+(?:vco|oscillator)|vco-?based|rc\s+timers?|wake-?up\s+timers?|injection-?locked\s+(?:oscillator|ring|frequency\s+(?:divider|multiplier)))\b"),
+            _rx(r"\b(?:vcos?|dcos?|ncos?|qvcos?|rtwos?|dros?|oscillators?|crystal\s+oscillators?|xo\b|tcxo|vcxo|mems\s+oscillators?|lc-?vco|ring-?vco|ring\s+oscillators?|relaxation\s+oscillators?|harmonic\s+oscillators?|colpitts|class-[cf]\s+(?:vco|oscillator)|vco-?based|rc\s+timers?|wake-?up\s+timers?|injection-?locked\s+(?:oscillator|ring|frequency\s+(?:divider|multiplier)))\b"),
         ),
         None,
     ),
@@ -461,14 +616,14 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
     (
         "SerDes / 高速链路",
         (
-            _rx(r"\b(?:serdes|wireline|backplane|serial[\-\s]+links?|high[\-\s]?speed\s+(?:i/?o|links?|serial|transceivers?|receivers?|transmitters?|interconnects?)|cdrs?|clock[\-\s]+and[\-\s]+data[\-\s]+recovery|clock-?data\s+recovery|serializers?|deserializers?|die-?to-?die|d2d|ucie|chip-?to-?chip|pcie|pci\s+express|ethernet|10gbase|100gbe|200gbe|400gbe|800gbe|usb\s*[234]|hdmi|displayport|sata|mipi|lvds|sonet|sdh|ddr[2345]?\s+(?:phy|interface|i/?o|rx|tx|transceiver|receiver)|lpddr[3456]?x?\s+(?:phy|interface|i/?o)|gddr[34567]?\s+(?:phy|interface|i/?o)|hbm\d?[e]?\s+(?:phy|interface|i/?o|dq)|xgs-?pon|gpon|prbs|baud-?rate)\b"),
+            _rx(r"\b(?:serdes|wireline|backplane|serial[\-\s]+links?|high[\-\s]?speed\s+(?:i/?o|links?|serial|transceivers?|receivers?|transmitters?|interconnects?)|cdrs?|clock[\-\s]+and[\-\s]+data[\-\s]+recovery|clock-?data\s+recovery|serializers?|deserializers?|die-?to-?die|d2d|ucie|chip-?to-?chip|pcie|pci\s+express|ethernet|10gbase|100gbe|200gbe|400gbe|800gbe|usb\s*[234]|hdmi|displayport|sata|mipi|lvds|sonet|sdh|ddr[2345]?\s+(?:phy|interface|i/?o|rx|tx|transceiver|receiver)|lpddr[3456]?x?\s+(?:phy|interface|i/?o)|gddr[34567]?x?\s+(?:phy|interface|i/?o)|hbm\d?[e]?\s+(?:phy|interface|i/?o|dq)|xgs-?pon|gpon|prbs|baud-?rate)\b"),
         ),
         None,
     ),
     (
         "PAM4 / 均衡",
         (
-            _rx(r"\b(?:pam[\-\s]?[3468]|4-?pam|8-?pam|nrz|duobinary|discrete\s+multitone|dmt\s+(?:wireline|transceiver|receiver|transmitter|link)|ffe\b|dfe\b|ctle\b|mlse\b|feed[\-\s]?forward\s+equaliz\w*|decision[\-\s]?feedback\s+equaliz\w*|continuous[\-\s]?time\s+linear\s+equaliz\w*|linear\s+equaliz\w*|adaptive\s+equaliz\w*|equalizers?|equalization|pre-?emphasis|de-?emphasis)\b"),
+            _rx(r"\b(?:pam[\-\s]?[34678]|4-?pam|8-?pam|nrz|duobinary|discrete\s+multitone|dmt\s+(?:wireline|transceiver|receiver|transmitter|link)|ffe\b|dfe\b|ctle\b|mlse\b|feed[\-\s]?forward\s+equaliz\w*|decision[\-\s]?feedback\s+equaliz\w*|continuous[\-\s]?time\s+linear\s+equaliz\w*|linear\s+equaliz\w*|adaptive\s+equaliz\w*|equalizers?|equalization|pre-?emphasis|de-?emphasis)\b"),
         ),
         None,
     ),
@@ -476,17 +631,23 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
         "光互连 / Photonics",
         (
             _rx(r"\b(?:optical\s+(?:receivers?|transmitters?|transceivers?|links?|interconnects?|engines?|routers?|networks?|modulators?|communication|coherent|front-?ends?|transponders?|fiber|wireless)|silicon\s+photonics|siph\b|photonic(?:s)?(?:\s+(?:interposers?|links?|transceivers?|routers?|switches?|i/?o|ics?|integrated|dac|adc|computing|processors?|accelerator))?|co-?packaged\s+optics|cpo\b|electro-?optical|opto-?electronic\w*|fiber-?optic\w*|vcsel\w*|mach-?zehnder|mzm\b|microring\s+modulator|mrm\b|ring-?resonator|tfln|laser\s+drivers?|photoreceivers?|lightwave|wdm\b|dwdm\b|pam-?4\s+optical|coherent\s+optical|epon\b|gpon\b|xgs-?pon\b|burst-?mode\s+tia)\b"),
-            # Include TIA only when optical / multi-Gb/s / >=10-GHz high-speed link context applies
             _rx(r"\b(?:transimpedance\s+amplifiers?|tias?)\b"),
         ),
         None,
     ),
-    # --- RF / mmWave / THz / Wireless ---
+    (
+        "微波光子 / MWP",
+        (
+            _rx(r"\b(?:microwave\s+photonic\w*|mwp\b|optoelectronic\s+oscillator|oeo\b|photonic\s+(?:radar|beamform\w*|filter|mixer|down-?conver\w*|up-?conver\w*|phase\s+shifter|delay\s+line|rf)|radio-?over-?fiber|rof\b)\b"),
+        ),
+        None,
+    ),
+    # --- RF / mmWave / THz / Microwave Passives / Antennas ---
     (
         "PA 功放",
         (
-            _rx(r"\b(?:power\s+amplifiers?|rf\s+pas?|mm-?wave\s+pas?|cmos\s+pas?|sige\s+pas?|gan\s+pas?|gaas\s+pas?|inp\s+pas?|digital\s+pas?|dpas?|scpas?|sfcpas?|switched[\-\s]?capacitor\s+pas?|doherty(?:\s+pa|\s+power|\s+transmitter|\s+amplifier)?|outphasing|chireix|class-?(?:e|f|f-1|j|e/f|ab|d-1|g|h)\s+(?:rf\s+|mm-?wave\s+|cmos\s+|gan\s+|sige\s+|doherty\s+|polar\s+|digital\s+|switching\s+|linear\s+)?(?:pas?|power\s+amplifiers?)|load-?modulated\s+(?:pa|power\s+amplifier|balanced)|envelope[- ]tracking\s+(?:pa|power\s+amplifier)|dpd\b|digital\s+pre-?distortion|watt-?class\s+pa)\b"),
-            _rx(r"\bPAs?\b(?=\s+(?:in|for|with|using|at|delivering|achieving|with|,|$))", 0),
+            _rx(r"\b(?:power\s+amplifiers?|rf\s+pas?|mm-?wave\s+pas?|cmos\s+pas?|sige\s+pas?|gan\s+pas?|gaas\s+pas?|inp\s+pas?|digital\s+pas?|dpas?|scpas?|sfcpas?|switched[\-\s]?capacitor\s+pas?|doherty(?:\s+pa|\s+power|\s+transmitter|\s+amplifier)?|outphasing|chireix|class-?(?:e|f|f-1|j|e/f|ab|d-1|g|h)\s+(?:rf\s+|mm-?wave\s+|cmos\s+|gan\s+|gaas\s+|sige\s+|doherty\s+|polar\s+|digital\s+|switching\s+|linear\s+|broadband\s+|wideband\s+)?(?:pas?|power\s+amplifiers?)|load-?modulated\s+(?:pa|power\s+amplifier|balanced)|lmba\b|envelope[- ]tracking\s+(?:pa|power\s+amplifier)|dpd\b|digital\s+pre-?distortion|watt-?class\s+pa)\b"),
+            _rx(r"\bPAs?\b(?=\s+(?:in|for|with|using|at|delivering|achieving|,|$))", 0),
         ),
         _rx(r"\b(?:photoacoustic|audio\s+power\s+amplifier|speaker|headphone|class-?d\s+audio)\b"),
     ),
@@ -500,7 +661,49 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
     (
         "混频器 / 收发机",
         (
-            _rx(r"\b(?:mixers?|mixer[\-\s]?first|down[\-\s]?converters?|up[\-\s]?converters?|n[\-\s]?path\s+(?:filter|receiver|mixer|front-?end)|rf\s+(?:transceivers?|receivers?|transmitters?|front[\-\s]?ends?|ics?)|rfics?|wireless\s+(?:transceivers?|receivers?|transmitters?)|direct[\-\s]?conversion\s+(?:receivers?|transceivers?|transmitters?)|superheterodyne|low[\-\s]?if\s+(?:receivers?|transceivers?)|zero[\-\s]?if|polar\s+(?:transmitters?|modulators?)|cartesian\s+(?:transmitters?|modulators?)|full[\-\s]?duplex\s+(?:transceivers?|receivers?|radios?|front-?ends?)|self[\-\s]?interference\s+cancellation|wake[\-\s]?up\s+(?:receivers?|radios?)|wurx\b|super[\-\s]?regenerative|backscatter(?:ing)?|software[\-\s]?defined\s+radios?|saw[\-\s]?less|baluns?|duplexers?|circulators?|t/r\s+switch(?:es)?)\b"),
+            _rx(r"\b(?:mixers?|mixer[\-\s]?first|down[\-\s]?converters?|up[\-\s]?converters?|n[\-\s]?path\s+(?:filter|receiver|mixer|front-?end)|rf\s+(?:transceivers?|receivers?|transmitters?|front[\-\s]?ends?|ics?)|rfics?|mmics?|wireless\s+(?:transceivers?|receivers?|transmitters?)|direct[\-\s]?conversion\s+(?:receivers?|transceivers?|transmitters?)|superheterodyne|low[\-\s]?if\s+(?:receivers?|transceivers?)|zero[\-\s]?if|polar\s+(?:transmitters?|modulators?)|cartesian\s+(?:transmitters?|modulators?)|full[\-\s]?duplex\s+(?:transceivers?|receivers?|radios?|front-?ends?)|self[\-\s]?interference\s+cancellation|wake[\-\s]?up\s+(?:receivers?|radios?)|wurx\b|super[\-\s]?regenerative|backscatter(?:ing)?|software[\-\s]?defined\s+radios?|saw[\-\s]?less|t/r\s+switch(?:es)?)\b"),
+        ),
+        None,
+    ),
+    (
+        "天线 / 阵列天线",
+        (
+            _rx(r"\b(?:antennas?|patch\s+antennas?|slot\s+antennas?|dipole\s+antennas?|monopole\s+antennas?|horn\s+antennas?|leaky-?wave\s+antennas?|mimo\s+antennas?|on-?chip\s+antennas?|antenna-?in-?package|reflectarrays?|transmitarrays?|lens\s+antennas?|filtering\s+antennas?|filtennas?|radiator\s+arrays?)\b"),
+        ),
+        None,
+    ),
+    (
+        "波导 / SIW / 传输线",
+        (
+            _rx(r"\b(?:waveguides?|substrate\s+integrated\s+waveguides?|siw\b|hmsiw\b|ridge\s+gap\s+waveguides?|microstrips?|coplanar\s+waveguides?|cpw\b|striplines?|transmission\s+lines?|spoof\s+surface\s+plasmon|sspp\b|slow-?wave\s+(?:structures?|transmission|waveguides?))\b"),
+        ),
+        None,
+    ),
+    (
+        "微波滤波器 / 双工器",
+        (
+            _rx(r"\b(?:(?:band-?pass|low-?pass|band-?stop|high-?pass|dual-?band|tri-?band|multi-?band|wideband|waveguide|cavity|microstrip|coaxial|dielectric|siw|planar|saw|baw|fbar|combline|interdigital|hairpin|coupled-?line|absorptive|reflectionless|tunable|reconfigurable|balanced|differential|microwave|rf)\s+filters?|diplexers?|triplexers?|quadruplexers?|multiplexers?)\b"),
+        ),
+        _rx(r"\b(?:analog\s+multiplexer|mux\b|time-?division\s+multiplexer|optical\s+multiplexer|kalman|fir\s+filter|iir\s+filter)\b"),
+    ),
+    (
+        "耦合器 / 功分器 / 巴伦",
+        (
+            _rx(r"\b(?:directional\s+couplers?|hybrid\s+couplers?|branch-?line\s+couplers?|rat-?race\s+couplers?|lange\s+couplers?|couplers?|power\s+dividers?|power\s+combiners?|wilkinson\b|gysel\b|magic-?t\b|baluns?|circulators?|isolators?|duplexers?)\b"),
+        ),
+        _rx(r"\b(?:optical\s+coupler|grating\s+coupler|digital\s+isolator|galvanic\s+isolator)\b"),
+    ),
+    (
+        "超材料 / 超表面 / RIS",
+        (
+            _rx(r"\b(?:metamaterials?|metasurfaces?|reconfigurable\s+intelligent\s+surfaces?|ris\b(?=\s+(?:for|with|in|using|assisted|based))|frequency\s+selective\s+surfaces?|fss\b|electromagnetic\s+bandgap|ebg\b|artificial\s+magnetic\s+conductors?|amc\b|metamaterial\s+absorbers?|microwave\s+absorbers?|polarization\s+converters?|radomes?|floquet)\b"),
+        ),
+        None,
+    ),
+    (
+        "电磁仿真 / 测量 / VNA",
+        (
+            _rx(r"\b(?:electromagnetic\s+(?:modeling|simulation|analysis|scattering|solver|compatibility)|fdtd\b|method\s+of\s+moments|vector\s+network\s+analyzers?|vna\b|s-?parameters?|scattering\s+parameters?|on-?wafer\s+(?:probing|calibration|measurement)|de-?embedding|load-?pull|source-?pull|permittivity\s+(?:measurement|extraction|characterization)|complex\s+permittivity|dielectric\s+(?:characterization|measurement|spectroscopy)|near-?field\s+(?:scanning|measurement)|radar\s+cross\s+section|rcs\b)\b"),
         ),
         None,
     ),
@@ -508,7 +711,6 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
         "毫米波 / mmWave",
         (
             _rx(r"\b(?:mm[\-\s]?wave|millimeter[\-\s]?wave|millimetre[\-\s]?wave|ka[\-\s]?band|q[\-\s]?band|v[\-\s]?band|e[\-\s]?band|w[\-\s]?band|60[\-\s]?ghz|28[\-\s]?ghz|39[\-\s]?ghz|77[\-\s]?ghz|79[\-\s]?ghz|94[\-\s]?ghz|24[\-\s]?ghz)\b"),
-            # Explicit numeric frequency 24-109 GHz (excluding Gb/s, etc.)
             _rx(r"(?<![0-9.])(?:2[4-9]|[3-9]\d|10\d)(?:\.\d+)?\s*-?\s*ghz\b"),
         ),
         None,
@@ -517,7 +719,6 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
         "太赫兹 / Sub-THz",
         (
             _rx(r"\b(?:sub[\-\s]?thz|thz|terahertz|d[\-\s]?band|g[\-\s]?band|j[\-\s]?band|h[\-\s]?band)\b"),
-            # Explicit numeric frequency >= 110 GHz (e.g. 120-GHz, 140GHz, 240GHz, 300 GHz)
             _rx(r"(?<![0-9.])(?:1[1-9]\d|[2-9]\d\d)(?:\.\d+)?\s*-?\s*ghz\b"),
         ),
         _rx(r"\bthz/s\b"),
@@ -525,7 +726,7 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
     (
         "相控阵 / 波束成形",
         (
-            _rx(r"\b(?:phased[\-\s]?arrays?|beam[\-\s]?form(?:er|ers|ing)|beam[\-\s]?steer(?:ing|able)|phase[\-\s]?shifters?|true[\-\s]?time[\-\s]?delay|ttd\b|butler\s+matrix|mimo\s+(?:array|beamform|transceiver|receiver|transmitter|phased)|massive\s+mimo|spatial\s+notch|angle-?of-?arrival|aoa\b|reflectarrays?|metasurface|radiator\s+arrays?|active\s+antenna\s+arrays?)\b"),
+            _rx(r"\b(?:phased[\-\s]?arrays?|beam[\-\s]?form(?:er|ers|ing)|beam[\-\s]?steer(?:ing|able)|phase[\-\s]?shifters?|true[\-\s]?time[\-\s]?delay|ttd\b|butler\s+matrix|rotman\s+lens|mimo\s+(?:array|beamform|transceiver|receiver|transmitter|phased)|massive\s+mimo|spatial\s+notch|angle-?of-?arrival|aoa\b|active\s+antenna\s+arrays?)\b"),
         ),
         None,
     ),
@@ -544,7 +745,7 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
         ),
         None,
     ),
-    # --- Memory & Computing ---
+    # --- Memory & Computing / CAS / DSP ---
     (
         "SRAM",
         (
@@ -555,14 +756,14 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
     (
         "DRAM / HBM",
         (
-            _rx(r"\b(?:drams?|sdrams?|edrams?|ddr[12345]\b|lpddr[123456]?x?\b|gddr[234567]?x?\b|hbm\d?[e]?\b|high[\-\s]?bandwidth\s+memory|1t1c\s+dram|gain[\-\s]?cell\s+(?:edram|embedded\s+dram|memory)|3d[\-\s]?stacked\s+dram|mobile\s+dram|graphics\s+dram|rambus\s+dram|rdram|ddr\s+(?:phy|memory|controller|receiver|transmitter|interface|dll|i/?o))\b"),
+            _rx(r"\b(?:drams?|sdrams?|edrams?|ddr[12345]\b|lpddr[123456]?x?\b|gddr[234567]?x?\b|hbm\d?[e]?\b|high[\-\s]?bandwidth\s+memory|1t1c\s+dram|2t0c|gain[\-\s]?cell\s+(?:edram|embedded\s+dram|memory)|3d[\-\s]?stacked\s+dram|mobile\s+dram|graphics\s+dram|rambus\s+dram|rdram|ddr\s+(?:phy|memory|controller|receiver|transmitter|interface|dll|i/?o))\b"),
         ),
         _rx(r"\bhbm\s+esd\b|\bhuman[\-\s]body[\-\s]model\b"),
     ),
     (
         "NVM / RRAM / MRAM / Flash",
         (
-            _rx(r"\b(?:nvms?|non[\-\s]?volatile\s+memor(?:y|ies)|rrams?|rerams?|resistive\s+ram|mrams?|stt[\-\s]?mrams?|sot[\-\s]?mrams?|magnetoresistive\s+ram|pcms?\s+(?:memory|macro|array|chip)|pcrams?|prams?|phase[\-\s]?change\s+(?:memory|ram)|frams?|ferams?|ferroelectric\s+(?:ram|memory|fet)|fefets?|nand\s+flash|nor\s+flash|3-?d\s+nand|v-?nand|tlc\s+nand|qlc\s+nand|mlc\s+(?:nand|flash)|flash\s+memor(?:y|ies)|eeproms?|eproms?|otp[\-\s]?(?:rom|memory|macro)|mtp\s+(?:memory|nvm)|efuses?|anti-?fuse|memrist\w*|spin-?transfer\s+torque|mtj\b|solid-?state\s+drives?|ssds?)\b"),
+            _rx(r"\b(?:nvms?|non[\-\s]?volatile\s+memor(?:y|ies)|rrams?|rerams?|resistive\s+ram|mrams?|stt[\-\s]?mrams?|sot[\-\s]?mrams?|magnetoresistive\s+ram|pcms?\s+(?:memory|macro|array|chip)|pcrams?|prams?|phase[\-\s]?change\s+(?:memory|ram)|frams?|ferams?|ferroelectric\s+(?:ram|memory|fet|tunnel)|fefets?|nand\s+flash|nor\s+flash|3-?d\s+nand|v-?nand|vnand|tlc\s+nand|qlc\s+nand|mlc\s+(?:nand|flash)|flash\s+memor(?:y|ies)|eeproms?|eproms?|otp[\-\s]?(?:rom|memory|macro)|mtp\s+(?:memory|nvm)|efuses?|anti-?fuse|memrist\w*|spin-?transfer\s+torque|mtj\b|solid-?state\s+drives?|ssds?|selector\s+only\s+memory|ovonic\s+threshold)\b"),
         ),
         None,
     ),
@@ -576,7 +777,7 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
     (
         "AI / 神经网络加速",
         (
-            _rx(r"\b(?:neural\s+(?:networks?|processing\s+units?|processors?|accelerators?|engines?|inference|training)|deep\s+(?:learning|neural)|machine\s+learning|npus?|tpus?|cnns?\b|dnns?\b|gnns?\b|rnns?\b|snns?\b|bnn\b|spiking\s+neural|transformers?\s+(?:accelerator|processor|inference|engine|decoder)|llm(?:s)?\b|large\s+language\s+model|diffusion\s+(?:model\s+)?(?:accelerator|processor)|generative\s+ai|ai\s+(?:accelerator|processor|chip|engine|inference|training|edge|compute|core|soc|workloads?|applications?|supercycle)|neuromorphic|systolic\s+array|tensor\s+(?:core|processor|accelerator)|mac\s+array|gaussian\s+splatting|nerf\b|point-?cloud|vision\s+transformer|vit\b|attention\s+accelerator|keyword[\-\s]spotting|speech\s+recognition|object\s+detection|gan\s+accelerator|reinforcement\s+learning|hyperdimensional\s+computing|ising\s+(?:machine|chip|solver|processor)|annealing\s+processor|in-?sensor\s+computing|in-?pixel\s+computing)\b"),
+            _rx(r"\b(?:neural\s+(?:networks?|processing\s+units?|processors?|accelerators?|engines?|inference|training)|deep\s+(?:learning|neural)|machine\s+learning|npus?|tpus?|cnns?\b|dnns?\b|gnns?\b|rnns?\b|snns?\b|bnn\b|spiking\s+neural|transformers?\s+(?:accelerator|processor|inference|engine|decoder|learning)|llm(?:s)?\b|large\s+language\s+model|diffusion\s+(?:model\s+)?(?:accelerator|processor)|generative\s+ai|ai\s+(?:accelerator|processor|chip|engine|inference|training|edge|compute|core|soc|workloads?|applications?|supercycle)|neuromorphic|systolic\s+array|tensor\s+(?:core|processor|accelerator)|mac\s+array|gaussian\s+splatting|nerf\b|point-?cloud|vision\s+transformer|vit\b|attention\s+accelerator|keyword[\-\s]spotting|speech\s+recognition|object\s+detection|gan\s+accelerator|reinforcement\s+learning|hyperdimensional\s+computing|ising\s+(?:machine|chip|solver|processor)|annealing\s+processor|in-?sensor\s+computing|in-?pixel\s+computing|reservoir\s+computing|tinyml)\b"),
             _rx(r"\bAI[- ](?:enabled|assisted|driven|based|optimized|accelerator|processor|inference)\b", 0),
         ),
         None,
@@ -584,7 +785,21 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
     (
         "CPU / RISC-V / DSP",
         (
-            _rx(r"\b(?:cpus?|microprocessors?|multiprocessors?|risc[\-\s]?v|risc\b|x86\b|arm\s+(?:core|processor|cpu|cortex)|cortex-?[amrx]\d+|superscalar|out-?of-?order|vliw\b|simd\b|dsps?|digital\s+signal\s+processors?|microcontrollers?|mcus?|gpus?|graphics\s+processors?|dpus?|fpgas?|cgras?|coarse-?grained\s+reconfigurable|multi-?core\s+(?:processor|cpu|soc|dsp)|many-?core|\d+-core\s+(?:processor|cpu|soc|risc|server|x86|arm|dsp|accelerator)|network[\-\s]on[\-\s]chips?|nocs?|server\s+processors?|mobile\s+(?:processors?|socs?)|baseband\s+processors?|video\s+(?:decoders?|encoders?|codecs?|processors?)|hevc|h\.?26[45]|av1\b|ldpc\s+decod\w*|polar\s+(?:code\s+)?decod\w*|viterbi|turbo\s+decod\w*|fft\s+processor)\b"),
+            _rx(r"\b(?:cpus?|microprocessors?|multiprocessors?|risc[\-\s]?v|risc\b|x86\b|arm\s+(?:core|processor|cpu|cortex)|cortex-?[amrx]\d+|superscalar|out-?of-?order|vliw\b|simd\b|dsps?|digital\s+signal\s+processors?|microcontrollers?|mcus?|gpus?|graphics\s+processors?|dpus?|fpgas?|cgras?|coarse-?grained\s+reconfigurable|multi-?core\s+(?:processor|cpu|soc|dsp)|many-?core|\d+-core\s+(?:processor|cpu|soc|risc|server|x86|arm|dsp|accelerator)|network[\-\s]on[\-\s]chips?|nocs?|server\s+processors?|mobile\s+(?:processors?|socs?)|baseband\s+processors?|video\s+(?:decoders?|encoders?|codecs?|processors?)|hevc|vvc\b|h\.?26[456]|av1\b|ldpc\s+decod\w*|polar\s+(?:code\s+)?decod\w*|viterbi|turbo\s+decod\w*|fft\s+processor)\b"),
+        ),
+        None,
+    ),
+    (
+        "数字滤波 / 算术 / 编码",
+        (
+            _rx(r"\b(?:fir\s+filters?|iir\s+filters?|adaptive\s+filters?|filter\s+banks?|cordic\b|approximate\s+(?:adders?|multipliers?|computing|circuits?)|residue\s+number\s+system|rns\b|stochastic\s+computing|posit\s+arithmetic|floating-?point\s+(?:units?|multipliers?|adders?)|booth\s+multiplier|carry-?save|montgomery\s+multiplier|compressed\s+sensing|compressive\s+sensing|graph\s+signal\s+processing)\b"),
+        ),
+        None,
+    ),
+    (
+        "控制系统 / 复杂网络",
+        (
+            _rx(r"\b(?:multi-?agent\s+systems?|consensus\s+(?:of|for|control|tracking)|complex\s+networks?|event-?triggered\s+control|sliding-?mode\s+control|sampled-?data\s+control|state\s+estimation|kalman\s+filter(?:ing|s)?|boolean\s+networks?|synchronization\s+of\s+(?:complex|coupled|neural|delayed))\b"),
         ),
         None,
     ),
@@ -624,14 +839,21 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
         ),
         _rx(r"\b(?:clock\s+domain\s+crossing|clock-data\s+compensation)\b"),
     ),
-    # --- Specialty Process / Emerging ---
+    # --- Specialty Process / VLSI Technology / Emerging ---
     (
         "GaN / SiC / 高压",
         (
-            _rx(r"\b(?:GaN|AlGaN|(?:\dH-)?SiC|silicon\s+carbide)\b", 0),
+            _rx(r"\b(?:GaN|AlGaN|(?:\dH-)?SiC|silicon\s+carbide|Ga2O3)\b", 0),
             _rx(r"\b(?:bcd|bcdmos|bipolar-cmos-dmos|ldmos|hv[\-\s]?cmos|igbt|high[\-\s]?voltage\s+(?:cmos|driver|gate\s+driver|converter|regulator|buck|boost|switch|level[\-\s]?shifter|pulser|stimulator|amplifier|interface|isolated|charge\s+pump|transmitter|power)|isolated\s+(?:gate\s+driver|dc-?dc|power|converter)|galvanic\s+isolation|digital\s+isolator|gate\s+drivers?|half[\-\s]?bridge\s+(?:gan|sic|driver|power\s+stage)|48[\-\s]?v\s+(?:to|bus|dc|buck|hybrid|converter|automotive)|600[\-\s]?v|650[\-\s]?v|1200[\-\s]?v|100[\-\s]?v|200[\-\s]?v|400[\-\s]?v|ac\s+mains|offline\s+(?:flyback|converter|led|ac-dc)|cmti\b|common-?mode\s+transient\s+immunity)\b"),
         ),
         _rx(r"\b(?:generative\s+adversarial|self-?interference\s+cancellation)\b"),
+    ),
+    (
+        "先进晶体管 / 二维 / 铁电",
+        (
+            _rx(r"\b(?:cfets?|3dsfet|gaafets?|gate-?all-?around|nanosheets?\s+(?:fet|nfet|pfet|cmos|transistor)|a-?igzo|igzo\s+(?:fet|tft|channel|transistor)|in2o3\s+(?:fet|transistor)|oxide\s+semiconductor\s+(?:fet|tft|transistor)|mos2|wse2|2-?d\s+(?:transistors?|fets?|nmos|pmos|channels?|materials?)|hzo\b|ferroelectric\s+(?:transistors?|fets?|capacitors?|hzo|hafnia)|ncfets?|tfets?|cntfets?)\b"),
+        ),
+        None,
     ),
     (
         "低温 / 量子",
@@ -643,25 +865,14 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
     (
         "Chiplet / 3D-IC / 封装",
         (
-            _rx(r"\b(?:chiplets?|3[\-\s]?d[\-\s]?ic|3dic\b|2\.5[\-\s]?d\b|3[\-\s]?d[\-\s]?(?:integration|integrated|stack(?:ed|ing)|packaging|interconnect|wafer|hybrid\s+bonding|heterogeneous|die[\-\s]stack)|three[\-\s]?dimensional\s+(?:integration|stacked|ic)|tsvs?\b|through[\-\s]?silicon\s+(?:via|interconnect)|silicon\s+interposers?|organic\s+interposers?|interposer|hybrid\s+bonding|wafer[\-\s]?to[\-\s]?wafer|die[\-\s]?to[\-\s]?wafer|face[\-\s]?to[\-\s]?face|f2f\b|co-?packaged|multi[\-\s]?die|multi[\-\s]?chiplet|heterogeneous\s+integration|system[\-\s]?in[\-\s]?package|sip\b|wafer[\-\s]?level\s+packaging|fan[\-\s]?out|cowos|emib|foveros|ucie\b|bunch\s+of\s+wires|bow\b|backside\s+power\s+delivery|bspdn|micro[\-\s]?bumps?|flip[\-\s]?chip|antenna[\-\s]?in[\-\s]?package|aip\b|on[\-\s]?package)\b"),
+            _rx(r"\b(?:chiplets?|3[\-\s]?d[\-\s]?ic|3dic\b|2\.5[\-\s]?d\b|3[\-\s]?d[\-\s]?(?:integration|integrated|stack(?:ed|ing)|packaging|interconnect|wafer|hybrid\s+bonding|heterogeneous|die[\-\s]stack)|three[\-\s]?dimensional\s+(?:integration|stacked|ic)|tsvs?\b|ntsv\b|through[\-\s]?silicon\s+(?:via|interconnect)|silicon\s+interposers?|organic\s+interposers?|interposer|hybrid\s+bonding|wafer[\-\s]?to[\-\s]?wafer|wafer[\-\s]?on[\-\s]?wafer|die[\-\s]?to[\-\s]?wafer|chip[\-\s]?on[\-\s]?wafer|face[\-\s]?to[\-\s]?face|f2f\b|co-?packaged|multi[\-\s]?die|multi[\-\s]?chiplet|heterogeneous\s+integration|system[\-\s]?in[\-\s]?package|sip\b|wafer[\-\s]?level\s+packaging|fan[\-\s]?out|cowos|emib|foveros|ucie\b|bunch\s+of\s+wires|bow\b|backside\s+power|backside\s+pdn|bspdn|buried\s+power\s+rail|micro[\-\s]?bumps?|flip[\-\s]?chip|antenna[\-\s]?in[\-\s]?package|aip\b|on[\-\s]?package)\b"),
         ),
-        _rx(r"\b(?:3d\s+(?:nand|v-?nand|camera|imaging|image|depth|ranging|lidar|radar|tof|vision|graphics|rendering|audio|sound|surgical|ultrasound|slam|point\s+cloud|printing|printed|gesture|tracking|reconstruction|magnetic|hall|pose))\b"),
+        None,
     ),
-)
-
-# Careful: in "Chiplet / 3D-IC / 封装", a paper titled "A 3D-Stacked CMOS Image Sensor for 3D Depth Imaging"
-# shouldn't be suppressed just because it says "3D Depth" elsewhere! So only block if no explicit
-# packaging/stacking keyword matched. We handle that cleanly by simply NOT triggering on bare "3D",
-# only on explicit "3D-IC / 3D-stacked / 3D integration / 3D packaging / TSV / chiplet / interposer".
-# Let's override its negative regex to None because positive regex is already strict!
-SUBTAG_RULES = tuple(
-    (lbl, pos, None if lbl == "Chiplet / 3D-IC / 封装" else neg)
-    for lbl, pos, neg in SUBTAG_RULES
 )
 
 
 def extract_subtags(title: str, doc_type: str) -> List[str]:
-    """Return list of matched fine-grained IC sub-tags for a technical paper title."""
     if doc_type in NON_TECHNICAL_DOC_TYPES:
         return []
     s = normalize_for_match(title)
@@ -670,99 +881,71 @@ def extract_subtags(title: str, doc_type: str) -> List[str]:
     hits: List[str] = []
     for label, pos_list, neg in SUBTAG_RULES:
         if any(p.search(s) for p in pos_list):
+            if label == "基准源 / Bandgap" and re.search(r"\b(?:electromagnetic|photonic|wide|acoustic|optical)[- ]*bandgap\b", s, re.I) and not re.search(r"\breferences?\b", s, re.I):
+                continue
+            if label == "微波滤波器 / 双工器" and re.search(r"\bmultiplexers?\b", s, re.I) and re.search(r"\b(?:digital|logic|adder|fpga|boolean|arithmetic|fir|dsp|cordic|transform)\b", s, re.I):
+                continue
+            if label == "GaN / SiC / 高压" and re.search(r"\bbcd adders?\b", s, re.I):
+                continue
             if neg is not None and neg.search(s):
-                # Special check for 低温/量子: "4K video" shouldn't block if "cryo" or "qubit" is also in title
                 if label == "低温 / 量子" and re.search(
-                    r"\b(?:cryo|qubit|quantum\s+(?:comput|control|readout|processor|dot|bit)|superconducting|trapped-?ion|millikelvin)\b",
-                    s,
-                    re.I,
+                    r"\b(?:cryo|qubit|quantum\s+(?:comput|control|readout|processor|dot|bit)|superconducting|trapped-?ion|millikelvin)\b", s, re.I
                 ):
                     hits.append(label)
-                # Special check for Buck/Boost/DC-DC: "gain-boosted" shouldn't block if "buck" or "dc-dc" is also in title
                 elif label == "Buck / Boost / DC-DC" and re.search(
-                    r"\b(?:buck|dc[\-/]dc|dc-to-dc|step-?down|step-?up|flyback|sepic|fivr|ivr|switching\s+(?:converter|regulator)|battery\s+charger|supply\s+modulator|pfc)\b",
-                    s,
-                    re.I,
+                    r"\b(?:buck|dc[\-/]dc|dc-to-dc|step-?down|step-?up|flyback|sepic|fivr|ivr|switching\s+(?:converter|regulator)|battery\s+charger|supply\s+modulator|pfc)\b", s, re.I
                 ):
                     hits.append(label)
-                # Special check for SC / 混合转换器: "charge-pump PLL" shouldn't block explicit "switched-capacitor converter"
                 elif label == "SC / 混合转换器" and re.search(
-                    r"\b(?:switched[\-\s]?capacitor\s+(?:dc[\-/]dc|power|voltage\s+)?(?:converter|regulator)|scvr|flying[\-\s]?capacitor|dickson|fibonacci|hybrid\s+(?:buck|boost|dc[\-/]dc|converter|regulator))\b",
-                    s,
-                    re.I,
+                    r"\b(?:switched[\-\s]?capacitor\s+(?:dc[\-/]dc|power|voltage\s+)?(?:converter|regulator)|scvr|flying[\-\s]?capacitor|dickson|fibonacci|hybrid\s+(?:buck|boost|dc[\-/]dc|converter|regulator))\b", s, re.I
                 ):
                     hits.append(label)
-                # Special check for DRAM / HBM: "HBM ESD" shouldn't block "DRAM"
                 elif label == "DRAM / HBM" and re.search(r"\b(?:drams?|sdrams?|edrams?|ddr[2345]|lpddr|gddr)\b", s, re.I):
                     hits.append(label)
-                # Special check for 安全 / 加密 / PUF:
                 elif label == "安全 / 加密 / PUF" and re.search(r"\b(?:pufs?|trngs?|aes|rsa|sha|pqc|crypto|side-?channel|hardware\s+security|encryption)\b", s, re.I):
                     hits.append(label)
                 continue
-            # Special disambiguation for `4K` / `3K` in 低温/量子: require temperature context (4K CMOS/operation/cryo/etc., not "4K-point" / "4K MAC" / "4K SRAM" / "4K display")
+
             if label == "低温 / 量子":
                 has_strong = re.search(
-                    r"\b(?:cryo[\-\s]?cmos|cryogenic|4\.2[\-\s]?k|10[\-\s]?mk|100[\-\s]?mk|millikelvin|sub-?kelvin|quantum|qubits?|transmon|superconducting|rsfq|sfq|josephson|trapped[\-\s]?ion|dilution\s+refrigerator|nv[\-\s]?center)\b",
-                    s,
-                    re.I,
+                    r"\b(?:cryo[\-\s]?cmos|cryogenic|4\.2[\-\s]?k|10[\-\s]?mk|100[\-\s]?mk|millikelvin|sub-?kelvin|quantum|qubits?|transmon|superconducting|rsfq|sfq|josephson|trapped[\-\s]?ion|dilution\s+refrigerator|nv[\-\s]?center)\b", s, re.I
                 )
                 if not has_strong:
-                    # Only matched bare 3K/4K — require temperature context like "at 4K", "4K-to-300K", "4 K operation"
                     if not re.search(r"(?:\bat\s+[34]\s*K\b|[34]\s*K[\-\s]?(?:to|-|–)\s*\d+\s*K\b|\b300\s*K\b|\b77\s*K\b|\b[34]\s*K\s+(?:cmos|operat|temp|environment|stage|lna|vco|pll|adc|dac|sram|dram|mux|driver|controller|receiver|amplifier|reference|oscillator|bandgap))", s):
                         continue
-            # Special disambiguation for `boost` alone in Buck / Boost / DC-DC
             if label == "Buck / Boost / DC-DC":
                 has_non_boost = re.search(
-                    r"\b(?:buck|flyback|sepic|cuk|llc|forward\s+converter|step-?down|step-?up|dc[\-/]dc|dc-to-dc|fivr|ivr|integrated\s+voltage\s+regulator|switching\s+(?:voltage\s+)?(?:regulator|converter)|pwm\s+(?:dc-?dc|converter|regulator)|pfm\s+(?:dc-?dc|converter|regulator)|hysteretic\s+(?:buck|converter|regulator)|(?:12|24|48)\s*v-?to-|inductive\s+(?:dc-?dc|converter)|envelope[- ]tracking\s+(?:supply|modulator|converter)|supply\s+modulator|battery\s+charger|power\s+factor\s+correction|\bpfc\b)\b",
-                    s,
-                    re.I,
+                    r"\b(?:buck|flyback|sepic|cuk|llc|forward\s+converter|step-?down|step-?up|dc[\-/]dc|dc-to-dc|fivr|ivr|integrated\s+voltage\s+regulator|switching\s+(?:voltage\s+)?(?:regulator|converter)|pwm\s+(?:dc-?dc|converter|regulator)|pfm\s+(?:dc-?dc|converter|regulator)|hysteretic\s+(?:buck|converter|regulator)|(?:12|24|48)\s*v-?to-|inductive\s+(?:dc-?dc|converter)|envelope[- ]tracking\s+(?:supply|modulator|converter)|supply\s+modulator|battery\s+charger|power\s+factor\s+correction|\bpfc\b)\b", s, re.I
                 )
                 if not has_non_boost:
-                    # Only matched `boost` — require power-converter context around `boost`
                     if not re.search(
-                        r"\b(?:boost\s+(?:dc[\-/]dc|power|voltage|switched|hybrid|resonant|sc|charge|led|solar|energy|mppt|inductive|single-inductor|dual|multi|current|pfm|pwm|dcm|ccm|synchronous)?\s*(?:converters?|regulators?|chargers?|drivers?|stages?|harvesters?|rectifiers?|inverters?)|(?:dc[\-/]dc|synchronous|inductive|hybrid|single-inductor|hysteretic|pwm|pfm|cold-?start|self-?starting|voltage|power|energy-?harvesting)\s+boost|buck[\-\s]?boost|boost[\-\s]?buck)\b",
-                        s,
-                        re.I,
+                        r"\b(?:boost\s+(?:dc[\-/]dc|power|voltage|switched|hybrid|resonant|sc|charge|led|solar|energy|mppt|inductive|single-inductor|dual|multi|current|pfm|pwm|dcm|ccm|synchronous)?\s*(?:converters?|regulators?|chargers?|drivers?|stages?|harvesters?|rectifiers?|inverters?)|(?:dc[\-/]dc|synchronous|inductive|hybrid|single-inductor|hysteretic|pwm|pfm|cold-?start|self-?starting|voltage|power|energy-?harvesting)\s+boost|buck[\-\s]?boost|boost[\-\s]?buck)\b", s, re.I
                     ):
                         continue
-            # Disambiguate OTA = Over-The-Air (RF/beamforming) vs Operational Transconductance Amplifier
             if label == "运放 / 缓冲器":
                 if re.search(r"\botas?\b", s, re.I) and not re.search(
-                    r"\b(?:op-?amps?|opamps?|operational\s+(?:amplifiers?|transconductance)|instrumentation\s+amplifiers?|in-?amps?|chopper|auto-?zero|ring\s+amplifiers?|ringamps?|current-?sense\s+amplifiers?|programmable-?gain|pgas?|variable-?gain|unity-?gain\s+buffers?|reference\s+buffers?|input\s+buffers?|analog\s+buffers?|rail-?to-?rail|class-?ab|miller[- ]compensated|cmfb|gm-?c|ota-?c|ota-?stack|single-?ota|inverter-?based\s+ota|ring\s+ota|folded-?cascode)\b",
-                    s,
-                    re.I,
+                    r"\b(?:op-?amps?|opamps?|operational\s+(?:amplifiers?|transconductance)|instrumentation\s+amplifiers?|in-?amps?|chopper|auto-?zero|ring\s+amplifiers?|ringamps?|current-?sense\s+amplifiers?|programmable-?gain|pgas?|variable-?gain|unity-?gain\s+buffers?|reference\s+buffers?|input\s+buffers?|analog\s+buffers?|rail-?to-?rail|class-?ab|miller[- ]compensated|cmfb|gm-?c|ota-?c|ota-?stack|single-?ota|inverter-?based\s+ota|ring\s+ota|folded-?cascode|current\s+conveyors?|ccii)\b", s, re.I
                 ):
                     if re.search(r"\b(?:over-?the-?air|phased[\-\s]?array|beam[\-\s]?(?:train|form|steer|track|pattern)|antenna|eirp|chirp|null-?steering|testbed)\b", s, re.I):
                         continue
-            # Disambiguate TIA in 光互连 / Photonics (exclude RF mixer-first / MEMS / ultrasound / nanopore TIAs)
             if label == "光互连 / Photonics":
                 if not pos_list[0].search(s):
-                    # Matched only via bare TIA / transimpedance amplifier rule
                     if re.search(
-                        r"\b(?:mixer-?first|passive\s+mixer|saw-?less|direct-?conversion|5g-?nr|wimax|lo\s+generator|rf\s+receiver|rf\s+current|ultrasound|mems|nanopore|nanodevice|current\s+sens|current\s+measurement|dram\s+i/?o|dram\s+interface|point-to-point\s+dram|bio|neural|eeg|ecg|oob-?iip3|iip3|blocker-?filtering)\b",
-                        s,
-                        re.I,
+                        r"\b(?:mixer-?first|passive\s+mixer|saw-?less|direct-?conversion|5g-?nr|wimax|lo\s+generator|rf\s+receiver|rf\s+current|ultrasound|mems|nanopore|nanodevice|current\s+sens|current\s+measurement|dram\s+i/?o|dram\s+interface|point-to-point\s+dram|bio|neural|eeg|ecg|oob-?iip3|iip3|blocker-?filtering)\b", s, re.I
                     ):
                         continue
                     if not re.search(
-                        r"(?:\b(?:optic\w*|photon\w*|laser|fiber|vcsel|lightwave|photodiode|apd|spad|epon|gpon|pon|sonet|sdh|gigabit\s+ethernet|oc-?\d+|stm-?\d+|coherent|wdm|msm-?tia|gb/s|gbps|gbaud|gbit/s)\b|(?<![0-9.])(?:[1-9]\d|\d{3})(?:\.\d+)?\s*-?\s*ghz\b)",
-                        s,
-                        re.I,
+                        r"(?:\b(?:optic\w*|photon\w*|laser|fiber|vcsel|lightwave|photodiode|apd|spad|epon|gpon|pon|sonet|sdh|gigabit\s+ethernet|oc-?\d+|stm-?\d+|coherent|wdm|msm-?tia|gb/s|gbps|gbaud|gbit/s)\b|(?<![0-9.])(?:[1-9]\d|\d{3})(?:\.\d+)?\s*-?\s*ghz\b)", s, re.I
                     ):
                         continue
-            # Disambiguate bare "DDR interface" inside NAND/NOR Flash or SRAM titles
             if label == "DRAM / HBM":
-                if not re.search(r"\b(?:drams?|sdrams?|edrams?|ddr[12345]\b|lpddr|gddr|hbm\d?[e]?\b|high[\-\s]?bandwidth\s+memory|rdram)\b", s, re.I):
+                if not re.search(r"\b(?:drams?|sdrams?|edrams?|ddr[12345]\b|lpddr|gddr|hbm\d?[e]?\b|high[\-\s]?bandwidth\s+memory|rdram|2t0c)\b", s, re.I):
                     if re.search(r"\b(?:nand|nor|flash|sram|pram|rram|mram|nvm)\b", s, re.I):
                         continue
-            # Disambiguate `bow` / `sip` / `aip` in Chiplet / 3D-IC / 封装
             if label == "Chiplet / 3D-IC / 封装":
                 if re.search(r"\b(?:sip|aip|bow|f2f)\b", s, re.I) and not re.search(
-                    r"\b(?:chiplets?|3[\-\s]?d[\-\s]?ic|3dic|2\.5[\-\s]?d|3[\-\s]?d[\-\s]?(?:integration|integrated|stack|packaging|interconnect|wafer|hybrid\s+bonding|heterogeneous|die)|three[\-\s]?dimensional\s+(?:integration|stacked|ic)|tsvs?|through[\-\s]?silicon|interposers?|hybrid\s+bonding|wafer[\-\s]?to[\-\s]?wafer|die[\-\s]?to[\-\s]?wafer|face[\-\s]?to[\-\s]?face|co-?packaged|multi[\-\s]?die|multi[\-\s]?chiplet|heterogeneous\s+integration|system[\-\s]?in[\-\s]?package|wafer[\-\s]?level\s+packaging|fan[\-\s]?out|cowos|emib|foveros|ucie|bunch\s+of\s+wires|backside\s+power|bspdn|micro[\-\s]?bumps?|flip[\-\s]?chip|antenna[\-\s]?in[\-\s]?package|on[\-\s]?package)\b",
-                    s,
-                    re.I,
+                    r"\b(?:chiplets?|3[\-\s]?d[\-\s]?ic|3dic|2\.5[\-\s]?d|3[\-\s]?d[\-\s]?(?:integration|integrated|stack|packaging|interconnect|wafer|hybrid\s+bonding|heterogeneous|die)|three[\-\s]?dimensional\s+(?:integration|stacked|ic)|tsvs?|ntsv|through[\-\s]?silicon|interposers?|hybrid\s+bonding|wafer[\-\s]?to[\-\s]?wafer|wafer[\-\s]?on[\-\s]?wafer|die[\-\s]?to[\-\s]?wafer|chip[\-\s]?on[\-\s]?wafer|face[\-\s]?to[\-\s]?face|co-?packaged|multi[\-\s]?die|multi[\-\s]?chiplet|heterogeneous\s+integration|system[\-\s]?in[\-\s]?package|wafer[\-\s]?level\s+packaging|fan[\-\s]?out|cowos|emib|foveros|ucie|bunch\s+of\s+wires|backside\s+power|backside\s+pdn|bspdn|buried\s+power|micro[\-\s]?bumps?|flip[\-\s]?chip|antenna[\-\s]?in[\-\s]?package|on[\-\s]?package)\b", s, re.I
                 ):
-                    # Require exact uppercase SiP / AiP / BoW / F2F
                     if not re.search(r"\b(?:SiP|AiP|BoW|F2F)\b", s):
                         continue
             hits.append(label)
@@ -773,27 +956,13 @@ def extract_subtags(title: str, doc_type: str) -> List[str]:
 # Institution Normalization (`norm_aff`) — strict, never merges distinct orgs
 # ---------------------------------------------------------------------------
 
-# Ordered from most specific to more general so e.g.:
-# - "National Tsing Hua University" matches BEFORE "Tsinghua University"
-# - "National Taiwan University of Science and Technology" matches BEFORE "National Taiwan University"
-# - "University of Electronic Science and Technology of China" matches BEFORE "USTC"
-# - "Hong Kong University of Science and Technology" matches BEFORE generic Hong Kong
-# - "Chinese University of Hong Kong, Shenzhen" matches cleanly before CUHK (or verify)
-# - "UCLA" / "UC Berkeley" / "UC San Diego" match BEFORE generic "University of California"
-# - "UT Austin" / "UT Dallas" / "Texas A&M" / "Texas Tech" match cleanly without hitting "Texas Instruments"
-# - "Analog Power Devices" is NOT merged into "Analog Devices"
-# - "Hertogenbosch" is NOT merged into "Robert Bosch"
-# - "University of Parma" is NOT merged into "Arm"
-# - "EPFL" is NOT merged into "ETH Zurich"
-
 _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
-    # Special markers
     ("未获取", _rx(r"^(?:未获取|unknown|n/?a|-)$")),
     ("无署名（编辑部）", _rx(r"^无署名（编辑部）$")),
 
-    # --- Specific Universities (order-sensitive pairs first!) ---
+    # --- Greater China / Singapore ---
     ("NTHU (Taiwan)", _rx(r"\bnational\s+tsing\s+hua\s+univ|\bnthu\b")),
-    ("Tsinghua University", _rx(r"\btsinghua\s+univ|\btsinghua\b")),
+    ("Tsinghua University", _rx(r"\btsinghua\s+univ|\btsinghua\b|\bbeijing\s+national\s+research\s+center\s+for\s+information\s+science")),
     ("NTUST (Taiwan Tech)", _rx(r"\bnational\s+taiwan\s+univ\w*\s+of\s+science\s+and\s+tech|\bntust\b|\btaiwan\s+tech\b")),
     ("NTU (Taiwan)", _rx(r"\bnational\s+taiwan\s+univ")),
     ("NTU (Singapore)", _rx(r"\bnanyang\s+technolog\w*\s+univ")),
@@ -802,10 +971,11 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("CCU (Taiwan)", _rx(r"\bnational\s+chung\s+cheng\s+univ")),
     ("NCU (Taiwan)", _rx(r"\bnational\s+central\s+univ")),
     ("NSYSU", _rx(r"\bnational\s+sun\s+yat-?sen\s+univ")),
+    ("NTUT (Taipei Tech)", _rx(r"\bnational\s+taipei\s+univ\w*\s+of\s+tech")),
     ("UESTC", _rx(r"\buniv\w*\s+of\s+electronic\s+science\s+and\s+tech\w*\s+of\s+china|\buestc\b")),
     ("USTC", _rx(r"\buniv\w*\s+of\s+science\s+and\s+tech\w*\s+of\s+china|\bustc\b")),
     ("SUSTech", _rx(r"\bsouthern\s+univ\w*\s+of\s+science\s+and\s+tech|\bsustech\b")),
-    ("HUST", _rx(r"\bhuazhong\s+univ\w*\s+of\s+science\s+and\s+tech|\bhust\b")),
+    ("HUST", _rx(r"\bhuazhong\s+univ\w*\s+of\s+science\s+and\s+tech|\bhust\b|\bwuhan\s+national\s+laboratory\s+for\s+optoelectronics\b")),
     ("HKUST (Guangzhou)", _rx(r"\bhong\s+kong\s+univ\w*\s+of\s+science\s+and\s+tech\w*\s*\(?\s*guangzhou")),
     ("HKUST", _rx(r"\bhong\s+kong\s+univ\w*\s+of\s+science\s+and\s+tech|\bhkust\b")),
     ("CUHK-Shenzhen", _rx(r"\bchinese\s+univ\w*\s+of\s+hong\s+kong,?\s*shenzhen|\bcuhk[\-\s]sz\b")),
@@ -813,27 +983,40 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("CityU Hong Kong", _rx(r"\bcity\s+univ\w*\s+of\s+hong\s+kong")),
     ("PolyU Hong Kong", _rx(r"\bhong\s+kong\s+polytechnic\s+univ")),
     ("University of Hong Kong", _rx(r"\b(?:the\s+)?univ\w*\s+of\s+hong\s+kong\b")),
-    ("University of Macau", _rx(r"\buniv\w*\s+of\s+maca[uo]\b")),
+    ("University of Macau", _rx(r"\buniv\w*\s+of\s+maca[uo]\b|\bum\s+hetao\s+ic\s+research\s+institute\b")),
     ("Peking University", _rx(r"\bpeking\s+univ")),
     ("Fudan University", _rx(r"\bfudan\s+univ")),
     ("Shanghai Jiao Tong University", _rx(r"\bshanghai\s+jiao\s*tong\s+univ|\bsjtu\b")),
     ("Xi'an Jiaotong University", _rx(r"\bxi'?an\s+jiao\s*tong\s+univ|\bxjtu\b")),
     ("Zhejiang University", _rx(r"\bzhejiang\s+univ")),
-    ("Southeast University", _rx(r"\bsoutheast\s+univ")),
+    ("Southeast University", _rx(r"\bsoutheast\s+univ|\bstate\s+key\s+laboratory\s+of\s+millimeter\s+waves\b")),
     ("Xidian University", _rx(r"\bxidian\s+univ")),
     ("Tianjin University", _rx(r"\btianjin\s+univ")),
     ("South China University of Technology", _rx(r"\bsouth\s+china\s+univ\w*\s+of\s+tech")),
     ("Tongji University", _rx(r"\btongji\s+univ")),
     ("Sun Yat-sen University", _rx(r"\bsun\s+yat-?sen\s+univ")),
+    ("NUAA", _rx(r"\bnanjing\s+univ\w*\s+of\s+aeronautics\s+and\s+astronautics|\bnuaa\b")),
     ("Nanjing University of Posts and Telecommunications", _rx(r"\bnanjing\s+univ\w*\s+of\s+posts")),
     ("Nanjing University of Science and Technology", _rx(r"\bnanjing\s+univ\w*\s+of\s+science")),
     ("Nanjing University", _rx(r"\bnanjing\s+univ\b|\bnanjing\s+university\b")),
     ("ShanghaiTech University", _rx(r"\bshanghaitech\s+univ")),
     ("Beijing Institute of Technology", _rx(r"\bbeijing\s+inst\w*\s+of\s+tech")),
     ("Beihang University", _rx(r"\bbeihang\s+univ")),
+    ("BUPT", _rx(r"\bbeijing\s+univ\w*\s+of\s+posts\s+and\s+telecomm|\bbupt\b")),
     ("Harbin Institute of Technology", _rx(r"\bharbin\s+inst\w*\s+of\s+tech")),
+    ("Northwestern Polytechnical University", _rx(r"\bnorthwestern\s+polytechnical\s+univ")),
+    ("Dalian University of Technology", _rx(r"\bdalian\s+univ\w*\s+of\s+tech")),
+    ("Wuhan University", _rx(r"\bwuhan\s+univ\b|\bwuhan\s+university\b")),
+    ("Sichuan University", _rx(r"\bsichuan\s+univ")),
+    ("Chongqing University", _rx(r"\bchongqing\s+univ")),
+    ("Xiamen University", _rx(r"\bxiamen\s+univ")),
+    ("Shandong University", _rx(r"\bshandong\s+univ")),
+    ("Central South University", _rx(r"\bcentral\s+south\s+univ")),
     ("East China Normal University", _rx(r"\beast\s+china\s+normal\s+univ")),
     ("Hunan University", _rx(r"\bhunan\s+univ")),
+    ("Shenzhen University", _rx(r"\bshenzhen\s+univ")),
+    ("Hangzhou Dianzi University", _rx(r"\bhangzhou\s+dianzi\s+univ")),
+    ("National University of Defense Technology", _rx(r"\bnational\s+univ\w*\s+of\s+defense\s+tech")),
     ("Chinese Academy of Sciences", _rx(r"\bchinese\s+academy\s+of\s+sciences|\bimecas\b")),
     ("NUS", _rx(r"\bnational\s+univ\w*\s+of\s+singapore|\bnus\b")),
 
@@ -851,6 +1034,9 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("DGIST", _rx(r"\bdaegu\s+gyeongbuk\s+inst\w*|\bdgist\b")),
     ("GIST", _rx(r"\bgwangju\s+inst\w*\s+of\s+science|\bgist\b")),
     ("Kwangwoon University", _rx(r"\bkwangwoon\s+univ")),
+    ("Inha University", _rx(r"\binha\s+univ")),
+    ("Kyung Hee University", _rx(r"\bkyung\s+hee\s+univ")),
+    ("Chung-Ang University", _rx(r"\bchung-?ang\s+univ")),
     ("ETRI", _rx(r"\belectronics\s+and\s+telecommunications\s+research\s+inst|\betri\b")),
     ("ICU (Korea)", _rx(r"\binformation\s+and\s+communications\s+univ")),
 
@@ -868,11 +1054,19 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("Chuo University", _rx(r"\bchuo\s+univ")),
     ("Hokkaido University", _rx(r"\bhokkaido\s+univ")),
     ("Nagoya University", _rx(r"\bnagoya\s+univ")),
+    ("Kyushu University", _rx(r"\bkyushu\s+univ")),
     ("NAIST", _rx(r"\bnara\s+inst\w*\s+of\s+science")),
     ("AIST", _rx(r"\bnational\s+inst\w*\s+of\s+advanced\s+industrial\s+science|\baist\b")),
+    ("Soongsil University", _rx(r"\bsoongsil\s+univ")),
+    ("Chungnam National University", _rx(r"\bchungnam\s+national\s+univ")),
+    ("Nantong University", _rx(r"\bnantong\s+univ")),
+    ("Guangdong University of Technology", _rx(r"\bguangdong\s+univ\w*\s+of\s+tech")),
+    ("NDL / TSRI (Taiwan)", _rx(r"\bnational\s+nano\s+device\s+lab|\btaiwan\s+semiconductor\s+research\s+inst")),
+    ("NICT (Japan)", _rx(r"\bnational\s+inst\w*\s+of\s+information\s+and\s+communications\s+tech")),
+    ("Selete", _rx(r"\bsemiconductor\s+leading\s+edge\s+tech")),
     ("STARC", _rx(r"\bsemiconductor\s+technology\s+academic\s+research\s+center|\bstarc\b")),
 
-    # --- US / Canada Universities ---
+    # --- US / Canada ---
     ("MIT", _rx(r"\bmassachusetts\s+inst\w*\s+of\s+tech|\bmit\b")),
     ("Stanford University", _rx(r"\bstanford\b")),
     ("UC Berkeley", _rx(r"\buniv\w*\s+of\s+california,?\s+(?:at\s+)?berkeley|\buc\s+berkeley\b|\bucb\b")),
@@ -910,6 +1104,7 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("University of Washington", _rx(r"\buniv\w*\s+of\s+washington\b|\bu\.?\s*washington\b")),
     ("Washington State University", _rx(r"\bwashington\s+state\s+univ")),
     ("University of Florida", _rx(r"\buniv\w*\s+of\s+florida\b")),
+    ("University of Central Florida", _rx(r"\buniv\w*\s+of\s+central\s+florida\b")),
     ("Arizona State University", _rx(r"\barizona\s+state\s+univ")),
     ("University of Virginia", _rx(r"\buniv\w*\s+of\s+virginia\b")),
     ("Virginia Tech", _rx(r"\bvirginia\s+(?:tech|polytechnic)")),
@@ -933,6 +1128,14 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("University of Colorado Colorado Springs", _rx(r"\buniv\w*\s+of\s+colorado\s+colorado\s+springs")),
     ("University of Colorado Boulder", _rx(r"\buniv\w*\s+of\s+colorado(?:,?\s+(?:at\s+)?boulder|\s+boulder)")),
     ("University of Notre Dame", _rx(r"\buniv\w*\s+of\s+notre\s+dame")),
+    ("University of Maryland", _rx(r"\buniv\w*\s+of\s+maryland\b")),
+    ("University of Wisconsin–Madison", _rx(r"\buniv\w*\s+of\s+wisconsin")),
+    ("NIST", _rx(r"\bnational\s+inst\w*\s+of\s+standards\s+and\s+tech|\bnist\b")),
+    ("Naval Research Laboratory (NRL)", _rx(r"\bnaval\s+research\s+lab")),
+    ("Air Force Research Laboratory (AFRL)", _rx(r"\bair\s+force\s+research\s+lab")),
+    ("SUNY Buffalo", _rx(r"\buniv\w*\s+at\s+buffalo\b")),
+    ("Rutgers University", _rx(r"\brutgers\b")),
+    ("INRS (Canada)", _rx(r"\binstitut\s+national\s+de\s+la\s+recherche\s+scientifique\b")),
     ("University of Toronto", _rx(r"\buniv\w*\s+of\s+toronto\b|\bu\.?\s*toronto\b")),
     ("University of Waterloo", _rx(r"\buniv\w*\s+of\s+waterloo\b|\bu\.?\s*waterloo\b")),
     ("UBC", _rx(r"\buniv\w*\s+of\s+british\s+columbia\b")),
@@ -945,7 +1148,7 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("McMaster University", _rx(r"\bmcmaster\s+univ")),
     ("Concordia University", _rx(r"\bconcordia\s+univ")),
 
-    # --- Europe / UK / India / Middle East Universities & Research Institutes ---
+    # --- Europe / UK / India / Middle East ---
     ("TU Delft", _rx(r"\bdelft\s+univ\w*\s+of\s+tech|\btu\s+delft\b")),
     ("University of Twente", _rx(r"\buniv\w*\s+of\s+twente\b|\bu\.?\s*twente\b")),
     ("TU Eindhoven", _rx(r"\beindhoven\s+univ\w*\s+of\s+tech|\btu/?e\b")),
@@ -957,14 +1160,14 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("UCLouvain", _rx(r"\buclouvain\b|\buniv\w*\s+catholique\s+de\s+louvain\b")),
     ("VUB (Brussels)", _rx(r"\bvrije\s+univ\w*\s+brussel\b")),
     ("Ghent University", _rx(r"\bghent\s+univ")),
-    ("imec", _rx(r"\bimec\b")),
+    ("imec", _rx(r"\bimec\b|\binter[\-\s]+univ\w*\s+micro[\-\s]*electronics\s+cent")),
     ("CEA / CEA-LETI", _rx(r"\bcea[\-,\s]+(?:leti|list)\b|commissariat\s+[àa]\s+l['’][eé]nergie\s+atomique")),
     ("CNRS", _rx(r"\bcentre\s+national\s+de\s+la\s+recherche\s+scientifique|\bcnrs\b")),
     ("University of Pavia", _rx(r"\buniv\w*\s+of\s+pavia\b|\buniv\w*\s+di\s+pavia\b")),
     ("Politecnico di Milano", _rx(r"\bpolitecnico\s+di\s+milano\b")),
     ("Politecnico di Torino", _rx(r"\bpolit[ec]cnico\s+di\s+torino\b")),
-    ("University of Bologna", _rx(r"\buniv\w*\s+of\s+bologna\b")),
-    ("University of Padua", _rx(r"\buniv\w*\s+of\s+pad[ou]a\b")),
+    ("University of Bologna", _rx(r"\buniv\w*\s+of\s+bologna\b|\buniv\w*\s+di\s+bologna\b")),
+    ("University of Padua", _rx(r"\buniv\w*\s+of\s+pad[ou]a\b|\buniv\w*\s+di\s+padova\b")),
     ("University of Catania", _rx(r"\buniv\w*\s+of\s+catania\b")),
     ("University of Pisa", _rx(r"\buniv\w*\s+of\s+pisa\b")),
     ("University of Modena and Reggio Emilia", _rx(r"\buniv\w*\s+of\s+modena")),
@@ -975,6 +1178,9 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("TU Munich", _rx(r"\btechnical\s+univ\w*\s+of\s+munich|\btechnische\s+univ\w*\s+m[uü]nchen")),
     ("TU Dresden", _rx(r"\btechnische?\s+univ\w*\s+(?:of\s+)?dresden")),
     ("TU Berlin", _rx(r"\btechnische?\s+univ\w*\s+(?:of\s+)?berlin")),
+    ("TU Darmstadt", _rx(r"\btechnische?\s+univ\w*\s+(?:of\s+)?darmstadt")),
+    ("KIT (Karlsruhe)", _rx(r"\bkarlsruhe\s+inst\w*\s+of\s+tech")),
+    ("FAU Erlangen-Nuremberg", _rx(r"\bfriedrich-?alexander-?univ|\berlangen-?n[uü]rnberg")),
     ("RWTH Aachen", _rx(r"\brwth\s+aachen")),
     ("University of Freiburg", _rx(r"\buniv\w*\s+of\s+freiburg")),
     ("Ulm University", _rx(r"\buniversit[aä]t\s+ulm\b|\bulm\s+univ")),
@@ -985,7 +1191,13 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("Reutlingen University", _rx(r"\breutlingen\s+univ")),
     ("IHP Microelectronics", _rx(r"\bleibniz\s+inst\w*\s+for\s+high\s+performance\s+microelectronics|\bihp\b")),
     ("Fraunhofer", _rx(r"\bfraunhofer\b")),
-    ("TU Wien", _rx(r"\btu\s+wien\b|\bvienna\s+univ\w*\s+of\s+tech")),
+    ("TU Wien", _rx(r"\btu\s+wien\b|\bvienna\s+univ\w*\s+of\s+tech|\buniv\w*\s+of\s+tech\w*,?\s+vienna\b")),
+    ("VTT Finland", _rx(r"\bvtt\s+technical\s+research\s+cent")),
+    ("CTTC", _rx(r"\bcentre\s+tecnol[oò]gic\s+de\s+telecomunicacions\s+de\s+catalunya\b")),
+    ("IMSE-CNM (Sevilla)", _rx(r"\binstituto\s+de\s+microelectr[oó]nica\s+de\s+sevilla\b|\binstitute\s+of\s+microelectronics\s+of\s+seville\b")),
+    ("INESC-ID", _rx(r"\binstituto\s+de\s+engenharia\s+de\s+sistemas\s+e\s+computadores\b")),
+    ("IEMN (France)", _rx(r"\binstitut\s+d'electronique,\s+de\s+micro[eé]lectronique\s+et\s+de\s+nanotechnologie\b")),
+    ("Technion", _rx(r"\btechnion\b")),
     ("Aalto University", _rx(r"\baalto\s+univ|\bhelsinki\s+univ\w*\s+of\s+tech")),
     ("University of Oulu", _rx(r"\buniv\w*\s+of\s+oulu\b")),
     ("Lund University", _rx(r"\blund\s+univ")),
@@ -1000,17 +1212,27 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("University of Southampton", _rx(r"\buniv\w*\s+of\s+southampton\b")),
     ("University of Cambridge", _rx(r"\buniv\w*\s+of\s+cambridge\b")),
     ("University of Bristol", _rx(r"\buniv\w*\s+of\s+bristol\b")),
+    ("University of Birmingham", _rx(r"\buniv\w*\s+of\s+birmingham\b")),
+    ("University of Manchester", _rx(r"\buniv\w*\s+of\s+manchester\b")),
+    ("University of Glasgow", _rx(r"\buniv\w*\s+of\s+glasgow\b")),
+    ("UPC (Barcelona)", _rx(r"\buniversitat\s+polit[eè]cnica\s+de\s+catalunya|\bpolytechnic\s+univ\w*\s+of\s+catalonia")),
+    ("UAB (Barcelona)", _rx(r"\buniversitat\s+aut[oò]noma\s+de\s+barcelona")),
+    ("UPV (Valencia)", _rx(r"\buniversitat\s+polit[eè]cnica\s+de\s+val[eè]ncia")),
+    ("Universidad Carlos III de Madrid", _rx(r"\bcarlos\s+iii\s+de\s+madrid")),
+    ("Universidad Politécnica de Madrid", _rx(r"\bpolit[eé]cnica\s+de\s+madrid")),
+    ("KAUST", _rx(r"\bking\s+abdullah\s+univ\w*\s+of\s+science|\bkaust\b")),
     ("IIT Madras", _rx(r"\bindian\s+inst\w*\s+of\s+tech\w*\s+madras|\biit\s+madras\b")),
     ("IIT Kanpur", _rx(r"\bindian\s+inst\w*\s+of\s+tech\w*\s+kanpur|\biit\s+kanpur\b")),
     ("IIT Delhi", _rx(r"\bindian\s+inst\w*\s+of\s+tech\w*\s+delhi|\biit\s+delhi\b")),
     ("IIT Bombay", _rx(r"\bindian\s+inst\w*\s+of\s+tech\w*\s+bombay|\biit\s+bombay\b")),
+    ("IIT Kharagpur", _rx(r"\bindian\s+inst\w*\s+of\s+tech\w*\s+kharagpur|\biit\s+kharagpur\b")),
     ("IISc Bangalore", _rx(r"\bindian\s+inst\w*\s+of\s+science")),
-    ("A*STAR", _rx(r"\bagency\s+for\s+science,\s*technology\s+and\s+research|\ba\*star\b")),
+    ("A*STAR", _rx(r"\bagency\s+for\s+science,\s*technology\s+and\s+research|\ba\*star\b|\binstitute\s+of\s+microelectronics,\s*singapore\b")),
     ("ITRI", _rx(r"\bindustrial\s+technology\s+research\s+institute|\bitri\b")),
     ("Sharif University of Technology", _rx(r"\bsharif\s+univ")),
     ("Masdar Institute", _rx(r"\bmasdar\s+inst")),
 
-    # --- Major Semiconductor & Tech Companies ---
+    # --- Semiconductor & Tech Companies ---
     ("Intel", _rx(r"\bintel(?:\s+(?:corp|labs|research|microelectronics|corporation))?\b")),
     ("IBM", _rx(r"\bibm\b|\binternational\s+business\s+machines\b")),
     ("Samsung", _rx(r"\bsamsung\b")),
@@ -1059,6 +1281,8 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("Motorola", _rx(r"\bmotorola\b")),
     ("Skyworks", _rx(r"\bskyworks\b")),
     ("Qorvo", _rx(r"\bqorvo\b")),
+    ("Keysight", _rx(r"\bkeysight\b")),
+    ("Rohde & Schwarz", _rx(r"\brohde\s*&\s*schwarz\b")),
     ("Conexant", _rx(r"\bconexant\b")),
     ("Cypress", _rx(r"\bcypress\s+(?:semiconductor|microsyst)")),
     ("Agilent", _rx(r"\bagilent\b")),
@@ -1079,6 +1303,9 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("Cisco", _rx(r"\bcisco\b")),
     ("Cirrus Logic", _rx(r"\bcirrus\s+logic\b")),
     ("Northrop Grumman", _rx(r"\bnorthrop\s+grumman\b")),
+    ("Raytheon", _rx(r"\braytheon\b")),
+    ("Lockheed Martin", _rx(r"\blockheed\s+martin\b")),
+    ("BAE Systems", _rx(r"\bbae\s+systems\b")),
     ("HRL Laboratories", _rx(r"\bhrl\s+lab")),
     ("Medtronic", _rx(r"\bmedtronic\b")),
     ("Alfred Mann Foundation", _rx(r"\balfred\s+mann\s+foundation\b")),
@@ -1096,7 +1323,6 @@ _AFF_RULES: Sequence[Tuple[str, re.Pattern]] = (
     ("Infineon / Siemens", _rx(r"\bsiemens\b")),
 )
 
-
 _TRAILING_COUNTRY_RE = re.compile(
     r"\s*\((?:USA|United States|Japan|Germany|France|Italy|Netherlands|The Netherlands|Belgium|"
     r"Switzerland|South Korea|Korea|Taiwan|China|Singapore|United Kingdom|UK|Canada|Ireland|"
@@ -1106,208 +1332,222 @@ _TRAILING_COUNTRY_RE = re.compile(
 )
 
 
+_IEEE_AFF_ABBREVS = (
+    (re.compile(r"\bNat\.", re.I), "National"),
+    (re.compile(r"\bUniv\.", re.I), "University"),
+    (re.compile(r"\bInst\.", re.I), "Institute"),
+    (re.compile(r"\bTechnol\.", re.I), "Technology"),
+    (re.compile(r"\bSci\.", re.I), "Science"),
+    (re.compile(r"\bElectron\.", re.I), "Electronic"),
+    (re.compile(r"\bAdv\.", re.I), "Advanced"),
+    (re.compile(r"\bPolytech\.", re.I), "Polytechnic"),
+    (re.compile(r"\bFed\.", re.I), "Federal"),
+    (re.compile(r"\bSemicond\.", re.I), "Semiconductor"),
+    (re.compile(r"\bMicroelectron\.", re.I), "Microelectronics"),
+    (re.compile(r"\bCommun\.", re.I), "Communications"),
+    (re.compile(r"\s*&\s*"), " and "),
+)
+
+_IIT_GENERIC_RE = re.compile(
+    r"\bindian\s+inst\w*\s+of\s+tech\w*\s+([a-z][a-z\-]+)\b", re.I
+)
+
+
+def _prep_aff_match(text: str) -> str:
+    s = text.replace("\u2019", "'").replace("\u2018", "'").replace("\u2013", "-").replace("\u2014", "-")
+    for pat, repl in _IEEE_AFF_ABBREVS:
+        s = pat.sub(repl, s)
+    return s
+
+
 def normalize_affiliation(raw_aff: str) -> str:
-    """Normalize primary first-author institution without merging distinct entities."""
     if not raw_aff:
         return "未获取"
-    # Unescape HTML entities FIRST so "&#x0026;" is not split on ";"!
     clean = html.unescape(str(raw_aff)).strip()
     if not clean:
         return "未获取"
-    # Fix typo "Hanyaru; University" before splitting multi-affiliation strings on ";"
     if clean.lower().startswith("hanyaru; university"):
         return "Hanyang University"
-    # Take primary (first) affiliation when separated by ";"
-    primary = clean.split(";", 1)[0].strip()
-    if not primary:
-        primary = clean
+    primary = clean.split(";", 1)[0].strip() or clean
+    primary_match = _prep_aff_match(primary)
 
-    # Match against primary affiliation first
     for canon, rx in _AFF_RULES:
         if canon == "Infineon / Siemens":
-            # Keep Siemens separate from Infineon unless Infineon matched earlier
-            if rx.search(primary):
+            if rx.search(primary_match):
                 return "Siemens"
             continue
-        if rx.search(primary):
+        if rx.search(primary_match):
             return canon
 
-    # If primary was a generic bare dept/lab string and a second part existed after ";", check clean
+    m_iit = _IIT_GENERIC_RE.search(primary_match)
+    if m_iit:
+        return f"IIT {m_iit.group(1).title()}"
+
     if ";" in clean and len(primary) < 40 and re.search(
         r"^(?:dept|department|school|lab|laboratory|center|centre|institute\s+of\s+microelectronics)\b",
         primary,
         re.I,
     ):
+        clean_match = _prep_aff_match(clean)
         for canon, rx in _AFF_RULES:
             if canon == "Infineon / Siemens":
                 continue
-            if rx.search(clean):
+            if rx.search(clean_match):
                 return canon
 
-    # Fallback: strip trailing "(Country)" suffix (e.g. "Canon (Japan)" -> "Canon")
-    fallback = _TRAILING_COUNTRY_RE.sub("", primary).strip()
+    fallback = _TRAILING_COUNTRY_RE.sub("", primary).strip().replace("\u2019", "'").replace("\u2018", "'")
+    if "," in fallback and len(fallback) > 40:
+        for seg in fallback.split(","):
+            seg_s = seg.strip()
+            if re.search(r"\b(?:university|universit[aä]t|universit[eé]|universidad|polytechnic|institute\s+of\s+tech)\b", seg_s, re.I) and not re.match(r"^(?:dept|department|school|faculty|college|laboratory|lab|key\s+lab|state\s+key|center|centre)\b", seg_s, re.I):
+                return seg_s
     return fallback if fallback else primary
 
 
 # ---------------------------------------------------------------------------
-# Workbook Reader (Strictly Read-Only, Dynamic Column Resolution)
+# Canonical JSONL Loader
 # ---------------------------------------------------------------------------
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def _cell_str(v: object) -> str:
-    if v is None:
-        return ""
-    return str(v).strip()
-
-
-def load_all_records(input_dir: Path = DEFAULT_INPUT_DIR) -> Tuple[List[dict], List[dict]]:
+def load_canonical_records(
+    input_dir: Path,
+    reclassify_fn=None,
+) -> Tuple[List[dict], List[dict], List[dict]]:
     records: List[dict] = []
     source_meta: List[dict] = []
-    skipped_notes: List[Tuple[str, str, str]] = []
+    active_venue_specs: List[dict] = []
+    seen_dois = set()
+    seen_articles = set()
 
-    for venue, filename in WORKBOOK_FILENAMES:
-        path = input_dir / filename
+    for spec in VENUE_SPECS:
+        path = input_dir / f"{spec['slug']}.jsonl"
         if not path.exists():
-            raise FileNotFoundError(f"Missing workbook: {path}")
+            continue
+        active_venue_specs.append(spec)
         source_meta.append({
-            "venue": venue,
+            "venue": spec["code"],
+            "slug": spec["slug"],
             "file": path.name,
             "bytes": path.stat().st_size,
-            "sha256": sha256_file(path),
         })
-        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-        try:
-            for sheet_name in wb.sheetnames:
-                is_annual = bool(re.fullmatch(rf"{venue} \d{{4}}", sheet_name))
-                is_tutorial = sheet_name == "Tutorial与Short Course"
-                if not (is_annual or is_tutorial):
+        with path.open("r", encoding="utf-8") as f:
+            for line_no, line in enumerate(f, 1):
+                line = line.strip()
+                if not line:
                     continue
+                r = json.loads(line)
+                venue = spec["code"]
+                year = int(r["year"])
+                if not (YEAR_MIN <= year <= YEAR_MAX):
+                    raise ValueError(f"Year out of range in {path.name}:{line_no}: {year}")
+                title = str(r.get("title") or "").strip()
+                if "&#" in title:
+                    title = html.unescape(title)
+                if not title:
+                    raise ValueError(f"Empty title in {path.name}:{line_no}")
+                doi = str(r.get("doi") or "").strip()
+                if not doi:
+                    raise ValueError(f"Empty DOI in {path.name}:{line_no}")
+                dk = doi.lower()
+                if dk in seen_dois:
+                    raise ValueError(f"Duplicate DOI across corpus in {path.name}:{line_no}: {doi}")
+                seen_dois.add(dk)
 
-                ws = wb[sheet_name]
-                row_iter = ws.iter_rows(values_only=True)
-                _banner = next(row_iter, None)
-                header_raw = next(row_iter, None)
-                if header_raw is None:
-                    raise ValueError(f"Missing header row in {venue}/{sheet_name}")
-                header = [_cell_str(x) for x in header_raw]
-                col = {h: i for i, h in enumerate(header) if h}
+                doc_type = str(r.get("doc_type") or "正式论文").strip()
+                section = str(r.get("section") or "annual").strip()
+                vol_type = str(r.get("vol_type") or "").strip()
+                pages = str(r.get("pages") or "").strip()
+                is_ea = 1 if r.get("is_ea") else 0
+                arnumber = str(r["arnumber"]).strip()
+                if r["venue"] != venue or (arnumber and arnumber in seen_articles):
+                    raise ValueError(f"Wrong venue or duplicate article {arnumber} in {path.name}:{line_no}")
+                url = r.get("url", "")
+                if arnumber:
+                    seen_articles.add(arnumber)
+                    if not arnumber.isdigit() or not (doi.startswith("10.") or doi == "ieee:" + arnumber):
+                        raise ValueError(f"Invalid IEEE article number in {path.name}:{line_no}")
+                elif not ((doi.startswith("epfl:") and url == "https://graphsearch.epfl.ch/en/publication/" + doi[5:])
+                          or (doi.startswith("openalex:W") and url == "https://openalex.org/" + doi[9:])):
+                    raise ValueError(f"Missing bibliographic link in {path.name}:{line_no}")
+                # A PP / 99 entry is not a final volume and issue. ISSCC also uses
+                # TUTORIAL in the source volume column and Vol. 1 within some page ranges.
+                volume = str(r["volume"] or "").strip()
+                issue = str(r["issue"] or "").strip()
+                page_vol = re.search(r"\s+vol\.\s*(\d+)$", pages, re.I)
+                if not volume.isdigit():
+                    volume = page_vol.group(1) if page_vol else ""
+                publication = (
+                    "" if is_ea else volume,
+                    "" if is_ea or issue == "99" else issue,
+                    str(r["publication_number"] or "").strip(),
+                    str(r["is_number"] or "").strip(),
+                    str(r["publication_date"] or "").strip(),
+                )
+                authors = str(r.get("authors") or "").strip()
+                # Numeric entities contain semicolons. Decode before splitting the author list.
+                if "&#" in authors:
+                    authors = html.unescape(authors)
+                aff = str(r.get("aff") or "").strip() or "未获取"
+                topic = str(r.get("topic") or "").strip()
+                if doc_type in NON_TECHNICAL_DOC_TYPES:
+                    topic = "编辑部/索引/更正/评论"
+                elif reclassify_fn is not None and not r.get("topic_reviewed"):
+                    topic = reclassify_fn(title, doc_type)
+                if topic not in CANONICAL_TOPICS:
+                    raise ValueError(f"Non-canonical topic {topic!r} in {path.name}:{line_no}")
 
-                required = ("序号", "页码", "论文标题", "作者", "第一作者机构", "主题分类", "DOI")
-                if is_tutorial:
-                    required = required + ("年份", "卷/类型")
-                for req in required:
-                    if req not in col:
-                        raise ValueError(f"Missing column {req!r} in {venue}/{sheet_name}: {header}")
+                norm_aff = normalize_affiliation(aff)
+                subtags = extract_subtags(title, doc_type)
+                procs = extract_process(title, doc_type)
+                for labels, key in ((subtags, "subtags"), (procs, "process")):
+                    for tag, include in r.get("reviewed_" + key, {}).items():
+                        if include and tag not in labels:
+                            labels.append(tag)
+                        elif not include and tag in labels:
+                            labels.remove(tag)
 
-                sheet_year = int(sheet_name.split()[-1]) if is_annual else None
+                records.append({
+                    "venue": venue,
+                    "slug": spec["slug"],
+                    "year": year,
+                    "section": section,
+                    "vol_type": vol_type,
+                    "doc_type": doc_type,
+                    "pages": pages,
+                    "is_ea": is_ea,
+                    "title": title,
+                    "authors": authors,
+                    "aff": aff,
+                    "norm_aff": norm_aff,
+                    "topic": topic,
+                    "subtags": subtags,
+                    "process": procs,
+                    "doi": doi,
+                    "arnumber": arnumber,
+                    "publication": publication,
+                    "related": r.get("related"),
+                    "sourceUrl": url if not arnumber else "",
+                })
 
-                for ridx, r in enumerate(row_iter, start=3):
-                    if all(v is None or str(v).strip() == "" for v in r):
-                        continue
+    if not records:
+        raise RuntimeError(f"No canonical JSONL files found in {input_dir}")
 
-                    seq = r[col["序号"]]
-                    # Explicitly exclude the single informational note row in CICC 2016
-                    if sheet_name == "CICC 2016":
-                        note_text = _cell_str(seq)
-                        if "未举办" in note_text and _cell_str(r[col["DOI"]]) == "":
-                            skipped_notes.append((venue, sheet_name, note_text))
-                            continue
-                        raise ValueError(f"Unexpected row in CICC 2016 r{ridx}: {r}")
-
-                    if not isinstance(seq, (int, float)):
-                        raise ValueError(
-                            f"Non-numeric 序号 in {venue}/{sheet_name} r{ridx}: {r!r}"
-                        )
-
-                    year = sheet_year if is_annual else int(r[col["年份"]])
-                    if not (YEAR_MIN <= year <= YEAR_MAX):
-                        raise ValueError(f"Year out of range in {venue}/{sheet_name} r{ridx}: {year}")
-
-                    section = "annual" if is_annual else "tutorial"
-                    vol_type = _cell_str(r[col["卷/类型"]]) if "卷/类型" in col else ""
-                    raw_doc_type = _cell_str(r[col["文献类型"]]) if "文献类型" in col else ""
-                    pages = _cell_str(r[col["页码"]])
-                    title = _cell_str(r[col["论文标题"]])
-                    authors = _cell_str(r[col["作者"]])
-                    aff = _cell_str(r[col["第一作者机构"]])
-                    topic = _cell_str(r[col["主题分类"]])
-                    doi = _cell_str(r[col["DOI"]])
-
-                    if not title:
-                        raise ValueError(f"Empty title in {venue}/{sheet_name} r{ridx}")
-                    if topic not in CANONICAL_TOPICS:
-                        raise ValueError(f"Non-canonical topic {topic!r} in {venue}/{sheet_name} r{ridx}")
-
-                    # Derive clean doc_type when source workbook sheet has no 文献类型 column
-                    if raw_doc_type:
-                        doc_type = raw_doc_type
-                    elif is_tutorial:
-                        doc_type = "Tutorial / Short Course"
-                    elif venue == "CICC" and title.startswith("Notice of Violation of IEEE Publication Principles"):
-                        doc_type = "撤稿声明(Notice of Violation)"
-                    else:
-                        doc_type = "正式论文"
-
-                    is_ea = 1 if (venue == "JSSC" and pages.lower().startswith("early access")) else 0
-                    norm_aff = normalize_affiliation(aff)
-                    subtags = extract_subtags(title, doc_type)
-                    procs = extract_process(title, doc_type)
-
-                    records.append({
-                        "venue": venue,
-                        "year": year,
-                        "section": section,
-                        "vol_type": vol_type,
-                        "doc_type": doc_type,
-                        "pages": pages,
-                        "is_ea": is_ea,
-                        "title": title,
-                        "authors": authors,
-                        "aff": aff,
-                        "norm_aff": norm_aff,
-                        "topic": topic,
-                        "subtags": subtags,
-                        "process": procs,
-                        "doi": doi,
-                    })
-        finally:
-            wb.close()
-
-    # Exact assertions
-    assert len(skipped_notes) == 1, f"Expected exactly 1 CICC 2016 note row, got {len(skipped_notes)}"
-    counts = Counter((r["venue"], r["section"]) for r in records)
-    for k, exp in EXPECTED_COUNTS.items():
-        got = counts.get(k, 0)
-        assert got == exp, f"Count mismatch for {k}: expected {exp}, got {got}"
-    assert len(records) == EXPECTED_TOTAL, f"Total mismatch: expected {EXPECTED_TOTAL}, got {len(records)}"
-
-    ea_count = sum(r["is_ea"] for r in records)
-    assert ea_count == EXPECTED_EA, f"Early Access mismatch: expected {EXPECTED_EA}, got {ea_count}"
-
-    non_empty_dois = [r["doi"] for r in records if r["doi"]]
-    lower_dois = [d.lower() for d in non_empty_dois]
-    assert len(non_empty_dois) == EXPECTED_TOTAL, f"Found {EXPECTED_TOTAL - len(non_empty_dois)} empty DOIs"
-    assert len(set(lower_dois)) == len(lower_dois), "Duplicate non-empty DOIs detected!"
-
-    # Deterministic order: year desc, venue (ISSCC, CICC, JSSC), section (annual, tutorial), original order
-    venue_rank = {"ISSCC": 0, "CICC": 1, "JSSC": 2}
+    # Deterministic order: year desc, venue registry rank, section (annual before tutorial), original index
     sec_rank = {"annual": 0, "tutorial": 1}
-    records_indexed = list(enumerate(records))
-    records_indexed.sort(key=lambda pair: (-pair[1]["year"], venue_rank[pair[1]["venue"]], sec_rank[pair[1]["section"]], pair[0]))
-    records = [r for _, r in records_indexed]
-
-    return records, source_meta
+    indexed = list(enumerate(records))
+    indexed.sort(
+        key=lambda pair: (
+            -pair[1]["year"],
+            VENUE_RANK.get(pair[1]["venue"], 999),
+            sec_rank.get(pair[1]["section"], 9),
+            pair[0],
+        )
+    )
+    records = [r for _, r in indexed]
+    return records, source_meta, active_venue_specs
 
 
 # ---------------------------------------------------------------------------
-# String-Interned Compact DB Serialization & Precomputed Stats
+# Sharded DB Serialization
 # ---------------------------------------------------------------------------
 
 def _intern_by_freq(values: Sequence[str], fixed_order: Optional[Sequence[str]] = None) -> Tuple[List[str], Dict[str, int]]:
@@ -1325,50 +1565,49 @@ def _intern_by_freq(values: Sequence[str], fixed_order: Optional[Sequence[str]] 
     return pool, idx
 
 
-def build_db(records: List[dict], source_meta: List[dict], intern_authors: bool = False) -> dict:
-    venues, v_idx = _intern_by_freq([r["venue"] for r in records], ("ISSCC", "CICC", "JSSC"))
-    sections, s_idx = _intern_by_freq([r["section"] for r in records], ("annual", "tutorial"))
-    topics, tp_idx = _intern_by_freq([r["topic"] for r in records], CANONICAL_TOPICS)
-    vol_types, vt_idx = _intern_by_freq([r["vol_type"] for r in records])
-    doc_types, dt_idx = _intern_by_freq([r["doc_type"] for r in records])
-    raw_affs, af_idx = _intern_by_freq([r["aff"] for r in records])
-    norm_affs, na_idx = _intern_by_freq([r["norm_aff"] for r in records])
+def _escape_js_json(obj: object) -> str:
+    payload = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return payload.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
-    # Keep canonical subtag order matching SUBTAG_RULES? Frequency order reduces JSON index digits,
-    # while canonical order is logical in UI; let's check both — there are only 41 subtags so all indices
-    # are 1-2 digits either way! Sort by frequency for compact payload & instant UI prominence.
-    all_st = [st for r in records for st in r["subtags"]]
-    subtag_pool, st_idx = _intern_by_freq(all_st)
-    # Include any defined subtag with 0 hits just in case? Keep exact active list; verify all 41 hit > 0.
 
-    all_pr = [pr for r in records for pr in r["process"]]
-    proc_pool, pr_idx = _intern_by_freq(all_pr)
+def _build_shard_payload(
+    shard_id: str,
+    venue_code: str,
+    shard_rows: List[dict],
+    v_idx: Dict[str, int],
+    s_idx: Dict[str, int],
+    vt_idx: Dict[str, int],
+    dt_idx: Dict[str, int],
+    tp_idx: Dict[str, int],
+    st_idx: Dict[str, int],
+    pr_idx: Dict[str, int],
+) -> bytes:
+    raw_affs, af_idx = _intern_by_freq([r["aff"] for r in shard_rows])
+    norm_affs, na_idx = _intern_by_freq([r["norm_aff"] for r in shard_rows])
 
-    # Split DOI at last dot into interned prefix + suffix (lossless exact reconstruction)
     doi_split = []
-    for r in records:
+    for r in shard_rows:
         d = r["doi"]
-        pref, suf = d.rsplit(".", 1)
-        doi_split.append((pref + ".", suf))
+        if d.startswith("ieee:"):
+            doi_split.append(("ieee:", d[5:]))
+        elif "." in d:
+            pref, suf = d.rsplit(".", 1)
+            doi_split.append((pref + ".", suf))
+        else:
+            doi_split.append(("", d))
     doi_prefixes, dp_idx = _intern_by_freq([p for p, _ in doi_split])
 
-    author_pool: Optional[List[str]] = None
-    au_idx: Dict[str, int] = {}
-    if intern_authors:
-        all_au = []
-        for r in records:
-            if r["authors"]:
-                all_au.extend([a.strip() for a in r["authors"].split(";") if a.strip()])
-        author_pool, au_idx = _intern_by_freq(all_au)
+    all_au = []
+    for r in shard_rows:
+        if r["authors"]:
+            all_au.extend([a.strip() for a in r["authors"].split(";") if a.strip()])
+    author_pool, au_idx = _intern_by_freq(all_au)
+    publication_pool = list(dict.fromkeys(r["publication"] for r in shard_rows))
+    pub_idx = {item: n for n, item in enumerate(publication_pool)}
 
-    # Build compact row arrays
     rows = []
-    for r, (dp, ds) in zip(records, doi_split):
-        au_val: object
-        if intern_authors:
-            au_val = [au_idx[a.strip()] for a in r["authors"].split(";") if a.strip()] if r["authors"] else []
-        else:
-            au_val = r["authors"]
+    for r, (dp, ds) in zip(shard_rows, doi_split):
+        au_ids = [au_idx[a.strip()] for a in r["authors"].split(";") if a.strip()] if r["authors"] else []
         rows.append([
             v_idx[r["venue"]],
             r["year"] - YEAR_MIN,
@@ -1378,7 +1617,7 @@ def build_db(records: List[dict], source_meta: List[dict], intern_authors: bool 
             r["pages"],
             r["is_ea"],
             r["title"],
-            au_val,
+            au_ids,
             af_idx[r["aff"]],
             na_idx[r["norm_aff"]],
             tp_idx[r["topic"]],
@@ -1386,72 +1625,162 @@ def build_db(records: List[dict], source_meta: List[dict], intern_authors: bool 
             [pr_idx[x] for x in r["process"]],
             dp_idx[dp],
             ds,
+            r["arnumber"],
+            pub_idx[r["publication"]],
         ])
 
-    # Precompute lightweight summary stats for instant chart rendering
-    n_years = len(YEARS)
-    by_venue_year = {v: [0] * n_years for v in venues}
-    by_vs_year = {
-        "ISSCC_annual": [0] * n_years,
-        "ISSCC_tutorial": [0] * n_years,
-        "CICC_annual": [0] * n_years,
-        "CICC_tutorial": [0] * n_years,
-        "JSSC_annual": [0] * n_years,
+    shard_obj = {
+        "id": shard_id,
+        "venue": venue_code,
+        "authorsInterned": True,
+        "rawAffs": raw_affs,
+        "normAffs": norm_affs,
+        "doiPrefixes": doi_prefixes,
+        "authorPool": author_pool,
+        "publicationPool": publication_pool,
+        "rows": rows,
     }
-    by_topic = [0] * len(topics)
-    by_topic_year = [[0] * n_years for _ in topics]
-    by_topic_venue = [[0, 0, 0] for _ in topics]
-    by_doc_type = [0] * len(doc_types)
-    by_subtag = [0] * len(subtag_pool)
-    by_subtag_year = [[0] * n_years for _ in subtag_pool]
-    by_proc = [0] * len(proc_pool)
+    js_text = (
+        f"/* Auto-generated shard {shard_id} ({venue_code}, {len(rows):,} rows) */\n"
+        f"(function(g){{g.__PAPERS_SHARDS=g.__PAPERS_SHARDS||{{}};g.__PAPERS_SHARDS[{json.dumps(shard_id)}]="
+        f"{_escape_js_json(shard_obj)};}})(window);\n"
+    )
+    return js_text.encode("utf-8")
 
-    aff_venue_cnt: Dict[int, List[int]] = defaultdict(lambda: [0, 0, 0])
-    author_venue_cnt: Dict[str, List[int]] = defaultdict(lambda: [0, 0, 0])
 
+def build_and_write_shards(
+    records: List[dict],
+    source_meta: List[dict],
+    active_specs: List[dict],
+    out_dir: Path,
+) -> Tuple[dict, List[Tuple[str, int, int]]]:
+    venues_order = [s["code"] for s in active_specs]
+    venues, v_idx = _intern_by_freq([r["venue"] for r in records], venues_order)
+    sections, s_idx = _intern_by_freq([r["section"] for r in records], ("annual", "tutorial"))
+    topics, tp_idx = _intern_by_freq([r["topic"] for r in records], CANONICAL_TOPICS)
+    vol_types, vt_idx = _intern_by_freq([r["vol_type"] for r in records])
+    doc_types, dt_idx = _intern_by_freq([r["doc_type"] for r in records])
+
+    all_st = [st for r in records for st in r["subtags"]]
+    subtag_pool, st_idx = _intern_by_freq(all_st)
+
+    all_pr = [pr for r in records for pr in r["process"]]
+    proc_pool, pr_idx = _intern_by_freq(all_pr)
+
+    # Group records by venue slug
+    by_slug: Dict[str, List[dict]] = defaultdict(list)
     for r in records:
-        yi = r["year"] - YEAR_MIN
-        vi = v_idx[r["venue"]]
-        ti = tp_idx[r["topic"]]
-        by_venue_year[r["venue"]][yi] += 1
-        by_vs_year[f"{r['venue']}_{r['section']}"][yi] += 1
-        by_topic[ti] += 1
-        by_topic_year[ti][yi] += 1
-        by_topic_venue[ti][vi] += 1
-        by_doc_type[dt_idx[r["doc_type"]]] += 1
+        by_slug[r["slug"]].append(r)
 
-        for st in r["subtags"]:
-            si = st_idx[st]
-            by_subtag[si] += 1
-            by_subtag_year[si][yi] += 1
-        for pr in r["process"]:
-            by_proc[pr_idx[pr]] += 1
+    venues_dir = out_dir / "venues"
+    venues_dir.mkdir(parents=True, exist_ok=True)
 
-        na = r["norm_aff"]
-        if na not in ("未获取", "无署名（编辑部）"):
-            aff_venue_cnt[na_idx[na]][vi] += 1
+    shard_entries = []
+    written_files = set()
+    shard_summary: List[Tuple[str, int, int]] = []
 
-        # Top authors computed across all technical entries (exclude non-person IEEE artifacts)
-        if r["authors"] and r["doc_type"] not in NON_TECHNICAL_DOC_TYPES:
-            for a in r["authors"].split(";"):
-                name = a.strip()
-                if name and name not in NON_PERSON_AUTHORS:
-                    author_venue_cnt[name][vi] += 1
+    for spec in sorted(active_specs, key=lambda x: x["priority"]):
+        slug = spec["slug"]
+        code = spec["code"]
+        v_rows = by_slug.get(slug, [])
+        if not v_rows:
+            continue
 
-    top_norm_affs = sorted(
-        ([i, c[0] + c[1] + c[2], c[0], c[1], c[2]] for i, c in aff_venue_cnt.items()),
-        key=lambda x: (-x[1], norm_affs[x[0]]),
-    )[:80]
+        raw_bytes = _build_shard_payload(
+            slug, code, v_rows, v_idx, s_idx, vt_idx, dt_idx, tp_idx, st_idx, pr_idx
+        )
+        if len(raw_bytes) <= SPLIT_TARGET_BYTES:
+            parts = [(slug, v_rows, raw_bytes)]
+        else:
+            # Auto-split into N roughly equal chunks so every file stays well below 4.2 MiB
+            n_parts = max(2, (len(raw_bytes) // SPLIT_TARGET_BYTES) + 1)
+            chunk_sz = (len(v_rows) + n_parts - 1) // n_parts
+            parts = []
+            for pi in range(n_parts):
+                sub = v_rows[pi * chunk_sz: (pi + 1) * chunk_sz]
+                if not sub:
+                    continue
+                sid = f"{slug}_p{pi + 1}"
+                sb = _build_shard_payload(
+                    sid, code, sub, v_idx, s_idx, vt_idx, dt_idx, tp_idx, st_idx, pr_idx
+                )
+                parts.append((sid, sub, sb))
 
-    top_authors = sorted(
-        ([name, c[0] + c[1] + c[2], c[0], c[1], c[2]] for name, c in author_venue_cnt.items()),
-        key=lambda x: (-x[1], x[0]),
-    )[:80]
+        for sid, sub_rows, sb in parts:
+            if len(sb) >= MAX_SHARD_BYTES:
+                raise RuntimeError(
+                    f"Shard {sid} size {len(sb):,} B exceeds hard ceiling {MAX_SHARD_BYTES:,} B!"
+                )
+            fpath = venues_dir / f"{sid}.js"
+            fpath.write_bytes(sb)
+            written_files.add(fpath.name)
+            rel_path = f"data/venues/{sid}.js"
+            shard_entries.append({
+                "id": sid,
+                "venue": code,
+                "file": rel_path,
+                "count": len(sub_rows),
+                "bytes": len(sb),
+                "priority": spec["priority"],
+            })
+            shard_summary.append((rel_path, len(sub_rows), len(sb)))
 
-    db = {
-        "schemaVersion": "1.0",
+    # Clean up stale shard files in data/venues/
+    for old in venues_dir.glob("*.js"):
+        if old.name not in written_files:
+            old.unlink()
+
+    # Build lightweight manifest summary
+    by_venue_meta = {}
+    venue_meta_out = []
+    for spec in active_specs:
+        code = spec["code"]
+        v_rows = by_slug.get(spec["slug"], [])
+        yrs = [r["year"] for r in v_rows]
+        annual_c = sum(1 for r in v_rows if r["section"] == "annual")
+        tut_c = sum(1 for r in v_rows if r["section"] == "tutorial")
+        ea_c = sum(r["is_ea"] for r in v_rows)
+        tech_c = sum(1 for r in v_rows if r["doc_type"] not in NON_TECHNICAL_DOC_TYPES)
+        by_venue_meta[code] = {
+            "annual": annual_c,
+            "tutorial": tut_c,
+            "total": len(v_rows),
+            "earlyAccess": ea_c,
+            "technical": tech_c,
+            "omittedYears": spec["omittedYears"],
+        }
+        venue_meta_out.append({
+            "code": code,
+            "slug": spec["slug"],
+            "group": spec["group"],
+            "label": spec["label"],
+            "abbr": spec["abbr"],
+            "fullName": spec["fullName"],
+            "color": spec["color"],
+            "aliases": spec["aliases"],
+            "yearRange": [min(yrs), max(yrs)] if yrs else [YEAR_MIN, YEAR_MAX],
+            "omittedYears": spec["omittedYears"],
+            "note": spec["note"],
+        })
+
+    manifest = {
+        "schemaVersion": "2.1",
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "authorsInterned": intern_authors,
+        "fields": [
+            "v", "y", "s", "vt", "dt", "pg", "ea",
+            "t", "au", "af", "na", "tp", "st", "pr", "dp", "ds", "arnumber", "publicationId",
+        ],
+        "publicationFields": ["volume", "issue", "publication_number", "is_number", "publication_date"],
+        "related": {r["doi"]: r["related"] for r in records if r["related"]},
+        "externalRecords": {r["doi"]: r["sourceUrl"] for r in records if r["sourceUrl"]},
+        "venueMeta": venue_meta_out,
+        "venues": venues,
+        "sections": sections,
+        "volTypes": vol_types,
+        "docTypes": doc_types,
+        "topics": topics,
+        "subtags": subtag_pool,
+        "procs": proc_pool,
         "meta": {
             "total": len(records),
             "annualTotal": sum(1 for r in records if r["section"] == "annual"),
@@ -1461,145 +1790,80 @@ def build_db(records: List[dict], source_meta: List[dict], intern_authors: bool 
             "yearMin": YEAR_MIN,
             "yearMax": YEAR_MAX,
             "yearBase": YEAR_MIN,
-            "byVenue": {
-                "ISSCC": {"annual": 5787, "tutorial": 229, "total": 6016},
-                "CICC": {"annual": 3521, "tutorial": 68, "total": 3589, "omittedYears": [2016]},
-                "JSSC": {"annual": 8318, "tutorial": 0, "total": 8318, "earlyAccess": 128},
-            },
+            "byVenue": by_venue_meta,
             "nonTechnicalDocTypes": sorted(NON_TECHNICAL_DOC_TYPES),
             "sources": source_meta,
         },
-        "fields": [
-            "v", "y", "s", "vt", "dt", "pg", "ea",
-            "t", "au", "af", "na", "tp", "st", "pr", "dp", "ds",
-        ],
-        "venues": venues,
-        "sections": sections,
-        "volTypes": vol_types,
-        "docTypes": doc_types,
-        "topics": topics,
-        "rawAffs": raw_affs,
-        "normAffs": norm_affs,
-        "subtags": subtag_pool,
-        "procs": proc_pool,
-        "doiPrefixes": doi_prefixes,
-        "stats": {
-            "years": YEARS,
-            "byVenueYear": by_venue_year,
-            "byVenueSectionYear": by_vs_year,
-            "byTopic": by_topic,
-            "byTopicYear": by_topic_year,
-            "byTopicVenue": by_topic_venue,
-            "byDocType": by_doc_type,
-            "bySubtag": by_subtag,
-            "bySubtagYear": by_subtag_year,
-            "byProc": by_proc,
-            "topNormAffs": top_norm_affs,
-            "topAuthors": top_authors,
-        },
-        "rows": rows,
+        "shards": shard_entries,
     }
-    if intern_authors and author_pool is not None:
-        db["authorPool"] = author_pool
-    return db
+
+    manifest_js = (
+        f"/* Auto-generated manifest — IEEE IC & Microwave Paper Index (2000–2026, {len(records):,} rows across {len(active_specs)} venues) */\n"
+        f"window.PAPERS_MANIFEST={_escape_js_json(manifest)};\n"
+    ).encode("utf-8")
+
+    manifest_path = out_dir / "manifest.js"
+    manifest_path.write_bytes(manifest_js)
+    return manifest, shard_summary
 
 
-def serialize_js(db: dict) -> bytes:
-    payload = json.dumps(db, ensure_ascii=False, separators=(",", ":"))
-    # Guard against script-breakout or JS line-separator edge cases
-    payload = payload.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-    text = (
-        "/* Auto-generated by build_data.py — IEEE ISSCC/CICC/JSSC 2000-2026 Offline DB (17,923 rows) */\n"
-        f"window.PAPERS_DB={payload};\n"
-    )
-    return text.encode("utf-8")
-
-
-# ---------------------------------------------------------------------------
-# Audit Report Generator
-# ---------------------------------------------------------------------------
-
-def generate_audit(records: List[dict], db: dict) -> str:
+def generate_audit(records: List[dict], manifest: dict, shard_summary: List[Tuple[str, int, int]]) -> str:
     lines: List[str] = []
-    lines.append("=== IEEE Paper Explorer Data Enrichment Audit ===")
-    lines.append(f"Total records: {len(records):,} | Technical: {db['meta']['technicalTotal']:,} | Early Access: {db['meta']['earlyAccessTotal']}")
-    lines.append(f"Unique rawAffs: {len(db['rawAffs']):,} -> Unique normAffs: {len(db['normAffs']):,}")
-    lines.append(f"Active subtags: {len(db['subtags'])} / {len(SUBTAG_RULES)} defined")
-    lines.append(f"Active procs: {len(db['procs'])}")
-    lines.append(f"Unique doiPrefixes: {len(db['doiPrefixes'])}")
-    lines.append(f"Doc types: {list(zip(db['docTypes'], db['stats']['byDocType']))}")
+    lines.append("=== IEEE IC & Microwave Paper Index Audit ===")
+    m = manifest["meta"]
+    lines.append(
+        f"Total records: {m['total']:,} | Technical: {m['technicalTotal']:,} | "
+        f"Tutorials: {m['tutorialTotal']:,} | Early Access: {m['earlyAccessTotal']:,}"
+    )
+    lines.append(f"Venues ({len(manifest['venues'])}): {', '.join(manifest['venues'])}")
+    lines.append(f"Topics ({len(manifest['topics'])}) | Subtags ({len(manifest['subtags'])}) | Procs ({len(manifest['procs'])})")
     lines.append("")
 
-    # Coverage
-    tech = [r for r in records if r["doc_type"] not in NON_TECHNICAL_DOC_TYPES]
-    with_st = sum(1 for r in tech if r["subtags"])
-    with_pr = sum(1 for r in tech if r["process"])
-    avg_st = sum(len(r["subtags"]) for r in tech) / len(tech)
-    lines.append(f"Technical rows with >=1 subtag: {with_st:,} / {len(tech):,} ({100*with_st/len(tech):.1f}%), avg {avg_st:.2f} tags/paper")
-    lines.append(f"Technical rows with >=1 process token: {with_pr:,} / {len(tech):,} ({100*with_pr/len(tech):.1f}%)")
-    lines.append("")
-
-    # Subtag counts + 4 sample titles each
-    lines.append("=== SUBTAGS (count + sample titles) ===")
-    st_samples: Dict[str, List[str]] = defaultdict(list)
+    lines.append("=== PER-VENUE BREAKDOWN ===")
+    by_v_other = Counter()
+    by_v_noaff = Counter()
+    by_v_tech = Counter()
     for r in records:
-        for st in r["subtags"]:
-            if len(st_samples[st]) < 4:
-                st_samples[st].append(f"[{r['venue']} {r['year']}] {r['title'][:95]}")
-    for st, cnt in zip(db["subtags"], db["stats"]["bySubtag"]):
-        lines.append(f"  {cnt:5d}  {st}")
-        for smp in st_samples[st]:
-            lines.append(f"         - {smp}")
-    missing_st = [lbl for lbl, _, _ in SUBTAG_RULES if lbl not in db["subtags"]]
-    if missing_st:
-        lines.append(f"  WARNING zero-hit subtags: {missing_st}")
+        if r["topic"] == "其他/待归类":
+            by_v_other[r["venue"]] += 1
+        if r["doc_type"] not in NON_TECHNICAL_DOC_TYPES:
+            by_v_tech[r["venue"]] += 1
+            if r["norm_aff"] in ("未获取", "无署名（编辑部）", ""):
+                by_v_noaff[r["venue"]] += 1
+
+    for code in manifest["venues"]:
+        bv = m["byVenue"][code]
+        tot = bv["total"]
+        oth = by_v_other[code]
+        t_tot = by_v_tech[code]
+        noaff = by_v_noaff[code]
+        aff_pct = 100.0 * (t_tot - noaff) / t_tot if t_tot else 0.0
+        lines.append(
+            f"  {code:8s}: total={tot:6,} (tech={t_tot:6,}, tut={bv['tutorial']:3d}, ea={bv['earlyAccess']:3d}) | "
+            f"other={oth:4d} ({100*oth/tot:4.1f}%) | tech_aff={aff_pct:5.1f}%"
+        )
     lines.append("")
 
-    # Process counts + 3 sample titles each
-    lines.append("=== PROCESS TOKENS (count + sample titles) ===")
-    pr_samples: Dict[str, List[str]] = defaultdict(list)
-    for r in records:
-        for pr in r["process"]:
-            if len(pr_samples[pr]) < 3:
-                pr_samples[pr].append(f"[{r['venue']} {r['year']}] {r['title'][:95]}")
-    for pr, cnt in zip(db["procs"], db["stats"]["byProc"]):
-        lines.append(f"  {cnt:5d}  {pr}")
-        for smp in pr_samples[pr]:
-            lines.append(f"         - {smp}")
+    lines.append("=== SHARD FILES ===")
+    total_b = 0
+    for rel, cnt, sz in shard_summary:
+        total_b += sz
+        lines.append(f"  {rel:30s}: {cnt:6,} rows | {sz:9,} B ({sz/1048576:.2f} MiB)")
+    lines.append(f"  TOTAL SHARDS: {len(shard_summary)} files | {total_b:,} B ({total_b/1048576:.2f} MiB)")
     lines.append("")
 
-    # Check optical wavelength leak test
-    lines.append("=== OPTICAL WAVELENGTH EXCLUSION CHECK ===")
-    opt_re = re.compile(r"\b(?:400|500|600|635|700|780|800|830|850|905|940|980|1000|1064|1310|1400|1550)\s*-?\s*nm\b", re.I)
-    opt_hits = [r for r in records if opt_re.search(r["title"])]
-    lines.append(f"  Titles mentioning optical wavelength token: {len(opt_hits)}")
-    for r in opt_hits:
-        lines.append(f"    procs={r['process']} | {r['title'][:100]}")
+    lines.append("=== TOPICS DISTRIBUTION ===")
+    tp_cnt = Counter(r["topic"] for r in records)
+    for t in CANONICAL_TOPICS:
+        c = tp_cnt[t]
+        lines.append(f"  {c:6,} ({100*c/len(records):4.1f}%)  {t}")
     lines.append("")
 
-    # Top 60 normalized affiliations + merged raw variants count + top raw variants
-    lines.append("=== TOP 60 NORMALIZED AFFILIATIONS ===")
-    na_variants: Dict[str, Counter] = defaultdict(Counter)
-    for r in records:
-        na_variants[r["norm_aff"]][r["aff"]] += 1
-    for i, tot, ci, cc, cj in db["stats"]["topNormAffs"][:60]:
-        name = db["normAffs"][i]
-        vars_cnt = na_variants[name]
-        top_v = ", ".join(f"{k!r}({v})" for k, v in vars_cnt.most_common(3))
-        lines.append(f"  {tot:4d} (I:{ci:3d} C:{cc:3d} J:{cj:3d}) [{len(vars_cnt):2d} vars] {name}  <- {top_v}")
+    lines.append("=== TOP 40 NORMALIZED AFFILIATIONS ===")
+    na_cnt = Counter(r["norm_aff"] for r in records if r["norm_aff"] not in ("未获取", "无署名（编辑部）"))
+    for name, c in na_cnt.most_common(40):
+        lines.append(f"  {c:5,}  {name}")
     lines.append("")
-
-    # Top 30 authors
-    lines.append("=== TOP 30 INDIVIDUAL AUTHORS (technical papers) ===")
-    for name, tot, ci, cc, cj in db["stats"]["topAuthors"][:30]:
-        lines.append(f"  {tot:4d} (I:{ci:3d} C:{cc:3d} J:{cj:3d})  {name}")
-    lines.append("")
-
-    # Verify delicate non-merge pairs
-    lines.append("=== NON-MERGE & FALSE-POSITIVE SPOT CHECKS ===")
-    for check_name in ("NTU (Taiwan)", "NTU (Singapore)", "NTUST (Taiwan Tech)", "Tsinghua University", "NTHU (Taiwan)", "USTC", "UESTC", "HKUST", "Robert Bosch", "Arm", "Analog Devices", "ETH Zurich", "EPFL", "KU Leuven", "UCLouvain"):
-        vc = na_variants.get(check_name, Counter())
-        lines.append(f"  {check_name:24s}: total={sum(vc.values()):4d}, vars={len(vc):2d}, samples={list(vc.keys())[:4]}")
 
     return "\n".join(lines) + "\n"
 
@@ -1608,64 +1872,39 @@ def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
 
-    parser = argparse.ArgumentParser(description="Build offline papers_data.js from verified IEEE Excel workbooks.")
-    parser.add_argument("--input-dir", type=Path, default=DEFAULT_INPUT_DIR, help="Directory containing verified IEEE .xlsx workbooks")
-    parser.add_argument("--output", "--out", dest="out", type=Path, default=DEFAULT_OUT, help="Output JS file path")
-    parser.add_argument("--intern-authors", action="store_true", help="Force author string pool interning")
-    parser.add_argument("--no-intern-authors", action="store_true", help="Force verbatim author string per row")
-    parser.add_argument("--audit", action="store_true", help="Print detailed enrichment audit to stdout")
-    parser.add_argument("--audit-out", type=Path, default=None, help="Write detailed enrichment audit to file")
+    parser = argparse.ArgumentParser(description="Build sharded offline JS database from canonical JSONL files.")
+    parser.add_argument("--input-dir", type=Path, default=DEFAULT_INPUT_DIR, help="Directory containing canonical *.jsonl files")
+    parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="Output data directory (writes manifest.js and venues/*.js)")
+    parser.add_argument("--reclassify", action="store_true", help="Re-run unified 15-category topic_classifier_v2 across all venues")
+    parser.add_argument("--audit", action="store_true", help="Print audit summary to stdout")
+    parser.add_argument("--audit-out", type=Path, default=None, help="Write audit summary to file")
     args = parser.parse_args()
 
-    records, source_meta = load_all_records(args.input_dir)
+    reclassify_fn = None
+    if args.reclassify:
+        from topic_classifier_v2 import classify_title
+        reclassify_fn = classify_title
 
-    # Prefer verbatim author strings if total payload is comfortably under 4.25 MiB;
-    # otherwise auto-switch to frequency-sorted authorPool interning to stay well below 4.5 MiB.
-    if args.intern_authors:
-        db = build_db(records, source_meta, intern_authors=True)
-        raw_bytes = serialize_js(db)
-    elif args.no_intern_authors:
-        db = build_db(records, source_meta, intern_authors=False)
-        raw_bytes = serialize_js(db)
-    else:
-        db_str = build_db(records, source_meta, intern_authors=False)
-        bytes_str = serialize_js(db_str)
-        db_int = build_db(records, source_meta, intern_authors=True)
-        bytes_int = serialize_js(db_int)
-        print(
-            f"Size comparison: direct-author={len(bytes_str):,} B ({len(bytes_str)/1048576:.3f} MiB) | "
-            f"interned-author={len(bytes_int):,} B ({len(bytes_int)/1048576:.3f} MiB)"
-        )
-        if len(bytes_str) <= int(4.30 * 1024 * 1024):
-            db, raw_bytes = db_str, bytes_str
-        else:
-            db, raw_bytes = db_int, bytes_int
+    records, source_meta, active_specs = load_canonical_records(args.input_dir, reclassify_fn=reclassify_fn)
+    manifest, shard_summary = build_and_write_shards(records, source_meta, active_specs, args.out_dir)
 
-    if len(raw_bytes) >= MAX_SINGLE_FILE_BYTES:
-        raise RuntimeError(
-            f"Output payload {len(raw_bytes):,} B exceeds 4.5 MiB limit ({MAX_SINGLE_FILE_BYTES:,} B)!"
-        )
-
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_bytes(raw_bytes)
-
+    tot_bytes = sum(sz for _, _, sz in shard_summary)
     print(
-        f"Wrote {args.out}\n"
-        f"  rows={len(db['rows']):,} | size={len(raw_bytes):,} B ({len(raw_bytes)/1048576:.3f} MiB) | "
-        f"authorsInterned={db['authorsInterned']} | "
-        f"rawAffs={len(db['rawAffs']):,} -> normAffs={len(db['normAffs']):,} | "
-        f"subtags={len(db['subtags'])} | procs={len(db['procs'])}"
+        f"Wrote {args.out_dir / 'manifest.js'} + {len(shard_summary)} shard(s)\n"
+        f"  venues={len(active_specs)} | rows={len(records):,} | total_shards={tot_bytes/1048576:.2f} MiB | "
+        f"subtags={len(manifest['subtags'])} | procs={len(manifest['procs'])}"
     )
+    for rel, cnt, sz in shard_summary:
+        print(f"    {rel:28s} {cnt:6,} rows  ({sz/1048576:.2f} MiB)")
 
     if args.audit or args.audit_out is not None:
-        report = generate_audit(records, db)
+        report = generate_audit(records, manifest, shard_summary)
         if args.audit_out is not None:
             args.audit_out.parent.mkdir(parents=True, exist_ok=True)
             args.audit_out.write_text(report, encoding="utf-8", newline="\n")
             print(f"Wrote audit report to {args.audit_out}")
         if args.audit:
             print(report)
-
     return 0
 
 

@@ -810,11 +810,15 @@ export default function RangeNavigator(props) {
                       fontSize: 10,
                       color: "#4B5563",
                     },
-                    children: [
-                      hv.bd.isscc !== undefined && /*#__PURE__*/_jsx("span", { children: `ISSCC ${fmtCount(hv.bd.isscc)}` }),
-                      hv.bd.cicc !== undefined && /*#__PURE__*/_jsx("span", { children: `CICC ${fmtCount(hv.bd.cicc)}` }),
-                      hv.bd.jssc !== undefined && /*#__PURE__*/_jsx("span", { children: `JSSC ${fmtCount(hv.bd.jssc)}` }),
-                    ],
+                    children: Array.isArray(hv.bd.items)
+                      ? hv.bd.items.map((it) =>
+                          /*#__PURE__*/_jsx("span", { children: `${it.label} ${fmtCount(it.value)}` }, it.label)
+                        )
+                      : [
+                          hv.bd.isscc !== undefined && /*#__PURE__*/_jsx("span", { children: `ISSCC ${fmtCount(hv.bd.isscc)}` }),
+                          hv.bd.cicc !== undefined && /*#__PURE__*/_jsx("span", { children: `CICC ${fmtCount(hv.bd.cicc)}` }),
+                          hv.bd.jssc !== undefined && /*#__PURE__*/_jsx("span", { children: `JSSC ${fmtCount(hv.bd.jssc)}` }),
+                        ],
                   }),
                 (hv.yr === 2016 && showCicc2016Marker) || hv.bd?.note
                   ? /*#__PURE__*/_jsx("div", {

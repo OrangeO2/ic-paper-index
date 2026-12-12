@@ -134,14 +134,14 @@ export function DetailDrawer({
       <span className="ex-mono-meta" style={{ fontSize: 11, color: '#6B7280' }}>
         仅保存于本机浏览器
       </span>
-      {paper.doiUrl && (
+      {paper.ieeeUrl && (
         <a
           className="ex-ext-link"
-          href={paper.doiUrl}
+          href={paper.ieeeUrl}
           target="_blank"
           rel="noopener noreferrer"
         >
-          在 IEEE Xplore 打开原文 ↗
+          在 IEEE Xplore 查看题录 ↗
         </a>
       )}
     </div>
@@ -162,11 +162,13 @@ export function DetailDrawer({
           {/* Title + academic metadata line */}
           <div className="ex-drawer-title-block">
             <div className="ex-drawer-meta-line">
-              <cite className="ex-venue-cite">{formatVenueAbbr(paper.venue)}</cite>
+              <cite className="ex-venue-cite">{formatVenueAbbr(paper.venue, paper.year)}</cite>
               <span>·</span>
               <span className="ex-mono-meta" style={{ color: '#111827', fontWeight: 500 }}>
                 {paper.year}
               </span>
+              {paper.volume && !/\bvol\./i.test(paper.pages) && <span>vol. {paper.volume}</span>}
+              {paper.issue && <span>no. {paper.issue}</span>}
               {paper.pagesFormatted && (
                 <>
                   <span>·</span>
@@ -204,29 +206,51 @@ export function DetailDrawer({
                   {showRawLatex ? '显示格式化公式' : '查看原始 $...$ 字符串'}
                 </button>
                 <span style={{ fontSize: 11, color: '#6B7280' }}>
-                  该标题含行内 LaTeX 源码（全库 77 篇之一）
+                  该标题含行内 LaTeX 源码
                 </span>
               </div>
             )}
           </div>
 
-          {/* Unmasked Plaintext DOI Copy Field (#1821) */}
+          {/* Unmasked Plaintext DOI / IEEE Xplore Document ID Copy Field (#1821) */}
           <div className="ex-drawer-sec">
             <div className="ex-drawer-sec-lbl">
-              <span>DOI</span>
+              <span>{paper.hasDoi ? 'DOI' : paper.isIeeeDocId ? 'IEEE Xplore 链接（未收录 DOI）' : '公开题录链接（未收录 DOI）'}</span>
             </div>
             <CopyField
-              value={paper.doi || ''}
-              label="DOI"
+              value={paper.hasDoi ? paper.doi : paper.doiUrl}
+              label={paper.hasDoi ? 'DOI' : paper.isIeeeDocId ? 'IEEE 链接' : '题录链接'}
               href={paper.doiUrl || undefined}
               masked={false}
               unmaskedOnly={true}
               copyLabel="复制"
               toastLabel="已复制"
               onCopy={(val, ok) =>
-                onToast(ok ? `已复制 DOI: ${val}` : '复制失败，请手动选中')
+                onToast(ok ? `已复制${paper.hasDoi ? ' DOI' : '链接'}` : '复制失败，请手动选中')
               }
             />
+          </div>
+
+          <div className="ex-drawer-sec" data-testid="publication-details">
+            <div className="ex-drawer-sec-lbl">{paper.ieeeUrl ? 'IEEE Xplore 题录' : '出版信息'}</div>
+            <div className="ex-tag-list">
+              <a className="ex-ext-link" href={paper.ieeeUrl || paper.doiUrl} target="_blank" rel="noopener noreferrer">
+                {paper.ieeeUrl ? `文档号 ${paper.arnumber}` : '查看馆藏题录'}
+              </a>
+              {paper.publication_number && <span>出版物编号 {paper.publication_number}</span>}
+              {paper.is_number && <span>期编号 {paper.is_number}</span>}
+            </div>
+            {paper.publication_date && <div>出版或会议日期 {paper.publication_date}</div>}
+            {paper.related && (
+              <div>
+                {paper.related.note}{' '}
+                {paper.related.url && (
+                  <a className="ex-ext-link" href={paper.related.url} target="_blank" rel="noopener noreferrer">
+                    {paper.related.label}
+                  </a>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Authors */}
@@ -236,9 +260,9 @@ export function DetailDrawer({
             </div>
             <div className="ex-tag-list">
               {paper.authorList.length > 0 ? (
-                paper.authorList.map((au) => (
+                paper.authorList.map((au, i) => (
                   <button
-                    key={au}
+                    key={i}
                     type="button"
                     className="ex-plain-tag"
                     onClick={() => { onFilterAuthor(au); onClose() }}
@@ -247,7 +271,7 @@ export function DetailDrawer({
                   </button>
                 ))
               ) : (
-                <span style={{ fontSize: 12.5, color: '#6B7280' }}>无署名（编辑部条目）</span>
+                <span style={{ fontSize: 12.5, color: '#6B7280' }}>暂无作者信息</span>
               )}
             </div>
           </div>

@@ -21,8 +21,8 @@ const SYNTAX_ROWS = [
   ['author: / au:', '仅搜索作者（自动忽略重音）'],
   ['aff: / org:', '仅搜索单位 / 机构'],
   ['year: / y:', '2025 · 2022-2026 · >=2024 · <=2010'],
-  ['venue: / v:', 'ISSCC · CICC · JSSC'],
-  ['proc: / tag: / topic:', '按工艺、细分方向或主题筛选'],
+  ['venue: / v:', '按来源匹配。VLSI 仅合卷，VLSI-all 包括两个分卷。ESSCIRC、MGWL、MWTL 按历史刊名所在年份匹配'],
+  ['proc: / tag: / topic:', '按工艺标签、细分方向或主题筛选。搜索题名中的工艺用 title:'],
 ]
 
 const EXAMPLE_QUERIES = [
@@ -32,9 +32,11 @@ const EXAMPLE_QUERIES = [
   { label: 'aff:KAIST proc:28nm', query: 'aff:KAIST proc:28nm' },
   { label: '(WPT OR inductive) -implantable', query: '(WPT OR inductive) -implantable' },
   { label: 'rectif* venue:JSSC', query: 'rectif* venue:JSSC' },
+  { label: 'doherty PA venue:TMTT', query: 'doherty PA venue:TMTT' },
+  { label: 'GAA OR CFET venue:VLSI', query: '(GAA OR CFET) venue:VLSI' },
 ]
 
-export function ShortcutsModal({ open, onClose, onRunExampleQuery }) {
+export function ShortcutsModal({ open, onClose, onRunExampleQuery, manifest }) {
   useEffect(() => {
     if (!open) return
     const onKey = (e) => {
@@ -122,12 +124,23 @@ export function ShortcutsModal({ open, onClose, onRunExampleQuery }) {
 
           <div className="ex-modal-corpus-foot">
             <div className="ex-modal-section-label">收录概况</div>
-            <p className="ex-modal-corpus-line">
-              IEEE Xplore 核验题录（2000–2026，共 17,923 条；默认隐藏 452 条社论、勘误与撤稿）：
-            </p>
-            <p className="ex-modal-corpus-mono tnum">
-              ISSCC 6,016（含 229 篇短课）· CICC 3,589（含 68 篇短课，2016 未举办）· JSSC 8,318（含 128 篇 Early{'\u00a0'}Access）
-            </p>
+            {manifest?.meta ? (
+              <>
+                <p className="ex-modal-corpus-line">
+                  {manifest.meta.yearMin}–{manifest.meta.yearMax} 年共收录{' '}
+                  {manifest.venues?.length || 0} 个会议和期刊的{' '}
+                  {manifest.meta.total.toLocaleString()} 条题录。默认隐藏{' '}
+                  {(manifest.meta.total - manifest.meta.technicalTotal).toLocaleString()} 条非技术及重复题录。
+                </p>
+                <p className="ex-modal-corpus-mono tnum">
+                  {(manifest.venues || [])
+                    .map((v) => `${v} ${(manifest.meta.byVenue?.[v]?.total || 0).toLocaleString()}`)
+                    .join(' · ')}
+                </p>
+              </>
+            ) : (
+              <p className="ex-modal-corpus-line">IEEE 公开题录离线索引（2000–2026）。</p>
+            )}
           </div>
         </div>
       </div>
