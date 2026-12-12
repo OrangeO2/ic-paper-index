@@ -6,26 +6,26 @@ import React, {
   useState,
 } from 'react'
 import { publicLink, readRoute, routeHash } from './lib/routes.js'
+import { useLibrary } from './lib/useLibrary.js'
 import { ChoiceMenu } from './components/ChoiceMenu.jsx'
 import { FilterBar } from './components/FilterBar.jsx'
 import { CompareDialog } from './components/CompareDialog.jsx'
-import { relatedPapers } from './lib/related.js'
+import { useIndex } from './lib/useIndex.js'
+import { QueryInput } from './components/QueryInput.jsx'
 import { DetailDrawer } from './components/DetailDrawer.jsx'
 import { ErrorBoundary } from './components/ErrorBoundary.jsx'
 import { InsightsView } from './components/InsightsView.jsx'
 import { ShortcutsModal } from './components/ShortcutsModal.jsx'
 import { VirtualPaperList } from './components/VirtualPaperList.jsx'
 import {
-  JOURNAL_VENUES,
   SEARCH_SCOPES,
   SORT_OPTIONS,
   TOPIC_DISPLAY_ORDER,
   TOPIC_META,
   computeAnalytics,
-  computeZeroResultRecoveries,
+  expandPaper,
   countActiveFilters,
   createDefaultFilters,
-  createHydrationContext,
   downloadBlob,
   escapeBibTeX,
   exportUserBackup,
@@ -33,17 +33,10 @@ import {
   formatVenueBreakdownNote,
   formatVolTypeLabel,
   getSavedStats,
-  hydrateDB,
-  hydrateShard,
-  loadShardScript,
-  loadUserStore,
   makeTimestampSlug,
   paperToBibTeX,
   parseQuery,
   parseUserBackup,
-  runQueryAndFacets,
-  saveUserStore,
-  sortPapers,
   toBibTeX,
   toCSV,
   toIEEECitation,
@@ -59,7 +52,6 @@ import {
   RangeNavigator,
   SmartToggleSwitch,
   StatsSection,
-  TypewriterSearch,
   copyTextToClipboard,
 } from './vendor_dakota/index.js'
 
@@ -76,7 +68,6 @@ const SEARCH_PHRASES = [
   'author:Makinwa year:2020-2026',
   'aff:KAIST proc:28nm',
 ]
-const EXCLUDED_AFF_COMBO = new Set(['', '未获取', '无署名（编辑部）'])
 
 const VENUE_GROUP_DEFS = [
   { id: 'ALL', label: '全部', match: () => true },
@@ -88,123 +79,10 @@ const VENUE_GROUP_DEFS = [
   { id: 'CAS', label: '电路与系统', match: (m) => ['TCAS-I', 'TCAS-II'].includes(m.code) },
 ]
 
-function sortMergedRows(rows) {
-  rows.sort((a, b) => (b.year - a.year) || (a.venueId - b.venueId) || (a.sectionId - b.sectionId) || (a.id - b.id))
-  return rows
-}
-
 export default function App() {
-  const manifest = typeof window !== 'undefined' ? window.PAPERS_MANIFEST : null
-  const legacyDb = typeof window !== 'undefined' ? window.PAPERS_DB : null
-  const hasSource = Boolean(manifest || legacyDb)
-
-  const [dbState, setDbState] = useState(() => {
-    if (manifest) {
-      const ctx = createHydrationContext(manifest)
-      return {
-        db: { ...manifest, normAffs: ctx.normAffs },
-        allRows: [],
-        hydrateMs: 0,
-        shardsLoaded: 0,
-        shardsTotal: (manifest.shards || []).length,
-        shardErrors: [],
-      }
-    }
-    if (legacyDb) {
-      const t0 = typeof performance !== 'undefined' ? performance.now() : 0
-      const hydrated = hydrateDB(legacyDb)
-      const t1 = typeof performance !== 'undefined' ? performance.now() : 0
-      return {
-        db: legacyDb,
-        allRows: hydrated,
-        hydrateMs: +(t1 - t0).toFixed(2),
-        shardsLoaded: 1,
-        shardsTotal: 1,
-        shardErrors: [],
-      }
-    }
-    return {
-      db: null,
-      allRows: [],
-      hydrateMs: 0,
-      shardsLoaded: 0,
-      shardsTotal: 0,
-      shardErrors: [],
-    }
-  })
-
-  // Progressively load all per-venue JS shards (`data/venues/*.js`) via classic `<script>` tags
-  useEffect(() => {
-    if (!manifest || !Array.isArray(manifest.shards) || manifest.shards.length === 0) return
-    let cancelled = false
-    const ctx = createHydrationContext(manifest)
-    const shards = manifest.shards.slice().sort((a, b) => (a.priority || 99) - (b.priority || 99))
-    const accumulated = []
-    let loaded = 0
-    let totalHydrateMs = 0
-    const errors = []
-
-    const flush = (finalFlush) => {
-      if (cancelled) return
-      const snapshot = sortMergedRows(accumulated.slice())
-      setDbState({
-        db: { ...manifest, normAffs: ctx.normAffs.slice() },
-        allRows: snapshot,
-        hydrateMs: +totalHydrateMs.toFixed(2),
-        shardsLoaded: loaded,
-        shardsTotal: shards.length,
-        shardErrors: errors.slice(),
-        ready: finalFlush,
-      })
-    }
-
-    const CONCURRENCY = 4
-    let cursor = 0
-    async function worker() {
-      while (cursor < shards.length && !cancelled) {
-        const meta = shards[cursor++]
-        try {
-          const shardPayload = await loadShardScript(meta)
-          if (cancelled) return
-          if (shardPayload?.venue !== meta.venue || shardPayload?.rows?.length !== meta.count) {
-            throw new Error(`题录数据不完整 ${meta.id}`)
-          }
-          const t0 = typeof performance !== 'undefined' ? performance.now() : 0
-          const rows = hydrateShard(shardPayload, ctx)
-          const t1 = typeof performance !== 'undefined' ? performance.now() : 0
-          totalHydrateMs += t1 - t0
-          for (let i = 0; i < rows.length; i++) accumulated.push(rows[i])
-        } catch (err) {
-          errors.push(meta.id)
-        }
-        loaded++
-        if (loaded === 3 || loaded % 4 === 0 || loaded === shards.length) {
-          flush(loaded === shards.length)
-        }
-      }
-    }
-
-    const workers = Array.from({ length: Math.min(CONCURRENCY, shards.length) }, () => worker())
-    Promise.all(workers).then(() => {
-      if (!cancelled) flush(true)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [manifest])
-
-  const { db, allRows, hydrateMs, shardsLoaded, shardsTotal, shardErrors } = dbState
-  const isLoadingShards = shardsTotal > 0 && shardsLoaded < shardsTotal
-  const incomplete = shardErrors.length > 0
-  const allVenues = useMemo(() => (db?.venues ? db.venues : []), [db])
-  const venueMetaList = useMemo(() => {
-    if (db?.venueMeta && db.venueMeta.length) return db.venueMeta
-    return allVenues.map((code) => ({
-      code,
-      label: code,
-      group: JOURNAL_VENUES.has(code) ? 'journal' : 'conference',
-    }))
-  }, [db, allVenues])
+  const manifest = window.PAPERS_MANIFEST
+  const allVenues = manifest?.venues || []
+  const venueMetaList = manifest?.venueMeta || []
   const venueMetaByCode = useMemo(
     () => Object.fromEntries(venueMetaList.map((m) => [m.code, m])),
     [venueMetaList]
@@ -216,7 +94,7 @@ export default function App() {
   const savedFilters = useRef({ ...createDefaultFilters(), tab: 'saved' })
   const [showSearchChart, setShowSearchChart] = useState(false)
   const [comparison, setComparison] = useState(null)
-  const [userStore, setUserStore] = useState(loadUserStore)
+  const [userStore, setUserStore, saveFailed] = useLibrary()
   const [stripChartDim, setStripChartDim] = useState('topic') // 'topic' | 'aff'
   const [expandedIds, setExpandedIds] = useState(() => new Set())
   const [selectedIds, setSelectedIds] = useState(() => new Set())
@@ -238,12 +116,6 @@ export default function App() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     toastTimerRef.current = setTimeout(() => setToastMsg(''), 2200)
   }, [])
-
-  // Persist user preferences, bookmarks, status, and notes to localStorage
-  const [saveFailed, setSaveFailed] = useState(false)
-  useEffect(() => {
-    setSaveFailed(!saveUserStore(userStore))
-  }, [userStore])
 
   // Auto-switch sort to `相关度` when a search query begins; restore prior sort when cleared.
   const hasQueryText = filters.query.trim().length > 0
@@ -330,25 +202,14 @@ export default function App() {
   )
   const autoCollapseChart = compactTools || activeFilterCount > 0
   const stripExpanded = autoCollapseChart ? showSearchChart : userStore.stripExpanded
-  const { queryResult, sortedRows, lastQueryMs } = useMemo(() => {
-    if (!db) return { queryResult: { rows: [], facets: null }, sortedRows: [], lastQueryMs: 0 }
-    const t0 = typeof performance !== 'undefined' ? performance.now() : 0
-    const qr = runQueryAndFacets(allRows, filters, db, savedStore, parsedQuery)
-    const sr = sortPapers(qr.rows, effectiveSortBy, effectiveSortDir, parsedQuery, filters.scope)
-    const t1 = typeof performance !== 'undefined' ? performance.now() : 0
-    return { queryResult: qr, sortedRows: sr, lastQueryMs: +(t1 - t0).toFixed(2) }
-  }, [allRows, filters, db, savedStore, parsedQuery, effectiveSortBy, effectiveSortDir])
-
-  const zeroRecoveries = useMemo(() => {
-    if (!db || isLoadingShards || sortedRows.length > 0) return []
-    return computeZeroResultRecoveries(allRows, filters, userStore, parsedQuery)
-  }, [db, sortedRows.length, allRows, filters, userStore, parsedQuery, isLoadingShards])
-
-  const analytics = useMemo(() => {
-    if (!db || filters.tab === 'saved' || (filters.tab === 'explore' && !stripExpanded)) return null
-    // The list charts describe search hits. The statistics tab counts publications only.
-    return computeAnalytics(queryResult.rows, db, { includeAgenda: filters.tab !== 'insights' })
-  }, [queryResult.rows, db, filters.tab, stripExpanded])
+  const drawerKey = drawerPaperId?.toLowerCase()
+  const wantChart = filters.tab === 'insights' || (filters.tab === 'explore' && stripExpanded)
+  const { db, allRows, hydrateMs, shardsLoaded, shardsTotal, shardErrors, queryResult, sortedRows,
+    lastQueryMs, zeroRecoveries, analytics: computed, related, busy, error } =
+    useIndex(manifest, initialRoute, filters, effectiveSortBy, effectiveSortDir, savedStore, wantChart, drawerKey)
+  const isLoadingShards = shardsLoaded < shardsTotal
+  const incomplete = shardErrors.length > 0
+  const analytics = useMemo(() => computed || (db && wantChart ? computeAnalytics([], db) : null), [computed, db, wantChart])
 
   const savedStats = useMemo(() => getSavedStats(userStore), [userStore])
   const publishedTotal = useMemo(() => {
@@ -362,7 +223,6 @@ export default function App() {
     : filters.recordScope === 'published' ? publishedTotal : publishedTotal + agendaTotal
 
   // Keep drawer index in sync with current sortedRows
-  const drawerKey = drawerPaperId?.toLowerCase()
   const drawerIndex = useMemo(() => {
     if (!drawerKey) return -1
     return sortedRows.findIndex((p) => p._doi === drawerKey)
@@ -370,11 +230,15 @@ export default function App() {
 
   const drawerPaper = useMemo(() => {
     if (!drawerKey) return null
-    if (drawerIndex >= 0) return sortedRows[drawerIndex]
-    return allRows.find((p) => p._doi === drawerKey) || null
+    const ref = drawerIndex >= 0 ? sortedRows[drawerIndex] : allRows.find(p => p._doi === drawerKey)
+    return ref ? expandPaper(ref) : null
   }, [drawerKey, drawerIndex, sortedRows, allRows])
 
-  const related = useMemo(() => drawerPaper ? relatedPapers(drawerPaper, allRows) : [], [drawerPaper, allRows])
+  useEffect(() => {
+    document.title = drawerPaper
+      ? drawerPaper.titlePlain + ' · ' + drawerPaper.venue + ' ' + drawerPaper.year
+      : 'IEEE 集成电路与微波论文库 · IC & Microwave Paper Index（2000–2026）'
+  }, [drawerPaper])
   const folderNames = useMemo(() => [...new Set(Object.values(userStore.folders))].sort(), [userStore.folders])
   useEffect(() => {
     if (drawerPaperId && !drawerPaper && !isLoadingShards) {
@@ -384,8 +248,9 @@ export default function App() {
   }, [drawerPaperId, drawerPaper, isLoadingShards, incomplete, showToast])
   // Expose lightweight read-only diagnostic handle for QA & verification
   useEffect(() => {
+    if (busy) return
     window.__EXPLORER_DIAG__ = {
-      version: '2.4.0',
+      version: '2.5.0',
       recordScope: filters.recordScope,
       agendaCount: queryResult.facets?.agendaCount || 0,
       corpusTotal: allRows.length,
@@ -409,19 +274,19 @@ export default function App() {
       dakotaComponents: DAKOTA_COMPONENT_IDS,
       excludedComponents: EXCLUDED_DAKOTA_IDS,
       helpers: {
-        toCSV: (rows) => toCSV(rows || sortedRows, userStore),
-        toBibTeX: (rows) => toBibTeX(rows || sortedRows),
-        toJSON: (rows) => toJSON(rows || sortedRows, userStore),
+        toCSV: (rows) => toCSV(rows || sortedRows.map(expandPaper)),
+        toBibTeX: (rows) => toBibTeX(rows || sortedRows.map(expandPaper)),
+        toJSON: (rows) => toJSON(rows || sortedRows.map(expandPaper)),
         toIEEECitation,
         escapeBibTeX,
-        getFilteredRows: () => sortedRows,
-        getAllRows: () => allRows,
+        getFilteredRows: () => sortedRows.map(expandPaper),
+        getAllRows: () => allRows.map(expandPaper),
       },
     }
   }, [
     allRows, sortedRows, hydrateMs, lastQueryMs, filters,
     effectiveSortBy, effectiveSortDir, parsedQuery.valid, parsedQuery.notice,
-    zeroRecoveries.length, savedStats.total, userStore,
+    zeroRecoveries.length, savedStats.total, userStore, busy,
   ])
 
   /* ---------- Filter & User Store Handlers ---------- */
@@ -699,33 +564,34 @@ export default function App() {
         const visible = new Set(picked.map((p) => p.id))
         picked.push(...allRows.filter((p) => selectedIds.has(p.id) && !visible.has(p.id)))
       }
-      return { rows: picked, tag: `selected_${picked.length}` }
+      return { rows: picked.map(expandPaper), tag: `selected_${picked.length}` }
     }
+    if (busy || isLoadingShards) return { rows: [], tag: '' }
     const prefix = isLoadingShards || incomplete ? 'partial_' : ''
-    return { rows: sortedRows, tag: `${prefix}${filters.tab}_${sortedRows.length}` }
-  }, [selectedIds, allRows, sortedRows, filters.tab, isLoadingShards, incomplete])
+    return { rows: sortedRows.map(expandPaper), tag: `${prefix}${filters.tab}_${sortedRows.length}` }
+  }, [selectedIds, allRows, sortedRows, filters.tab, isLoadingShards, incomplete, busy])
 
-  const handleExportCSV = useCallback(() => {
+  const handleExportCSV = useCallback((personal = false) => {
     const { rows, tag } = getExportTarget()
-    if (!rows.length) { showToast('当前无可导出记录'); return }
-    const csv = toCSV(rows, userStore)
-    downloadBlob(csv, `ieee_ssc_${tag}_${makeTimestampSlug()}.csv`, 'text/csv;charset=utf-8')
+    if (!rows.length) { showToast(busy || isLoadingShards ? '检索尚未完成，请稍后导出' : '当前无可导出记录'); return }
+    const csv = toCSV(rows, personal === true ? { personal: userStore } : undefined)
+    downloadBlob(csv, `ieee_ssc_${personal === true ? 'personal_' : ''}${tag}_${makeTimestampSlug()}.csv`, 'text/csv;charset=utf-8')
     showToast(`已导出 ${rows.length.toLocaleString()} 条 CSV（UTF-8 BOM）`)
   }, [getExportTarget, userStore, showToast])
 
   const handleExportBib = useCallback(() => {
     const { rows, tag } = getExportTarget()
-    if (!rows.length) { showToast('当前无可导出记录'); return }
+    if (!rows.length) { showToast(busy || isLoadingShards ? '检索尚未完成，请稍后导出' : '当前无可导出记录'); return }
     const bib = toBibTeX(rows)
     downloadBlob(bib, `ieee_ssc_${tag}_${makeTimestampSlug()}.bib`, 'application/x-bibtex;charset=utf-8')
     showToast(`已导出 ${rows.length.toLocaleString()} 条 BibTeX`)
   }, [getExportTarget, showToast])
 
-  const handleExportJSON = useCallback(() => {
+  const handleExportJSON = useCallback((personal = false) => {
     const { rows, tag } = getExportTarget()
-    if (!rows.length) { showToast('当前无可导出记录'); return }
-    const json = toJSON(rows, userStore)
-    downloadBlob(json, `ieee_ssc_${tag}_${makeTimestampSlug()}.json`, 'application/json;charset=utf-8')
+    if (!rows.length) { showToast(busy || isLoadingShards ? '检索尚未完成，请稍后导出' : '当前无可导出记录'); return }
+    const json = toJSON(rows, personal === true ? { personal: userStore } : undefined)
+    downloadBlob(json, `ieee_ssc_${personal === true ? 'personal_' : ''}${tag}_${makeTimestampSlug()}.json`, 'application/json;charset=utf-8')
     showToast(`已导出 ${rows.length.toLocaleString()} 条 JSON`)
   }, [getExportTarget, userStore, showToast])
 
@@ -748,6 +614,7 @@ export default function App() {
           bookmarks: { ...prev.bookmarks, ...parsed.bookmarks },
           status: { ...prev.status, ...parsed.status },
           notes: { ...prev.notes, ...parsed.notes },
+          noteCopies: { ...prev.noteCopies, ...parsed.noteCopies },
           folders: { ...prev.folders, ...parsed.folders },
           metrics: { ...prev.metrics, ...parsed.metrics },
           searches: [...prev.searches, ...parsed.searches.filter(item => !prev.searches.some(s => s.hash === item.hash))],
@@ -785,7 +652,7 @@ export default function App() {
       })
     }
     const onKey = (e) => {
-      if (document.querySelector('dialog[open]')) return
+      if (document.querySelector('dialog[open]') || e.isComposing) return
       const tag = (e.target?.tagName || '').toUpperCase()
       const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable
 
@@ -805,6 +672,7 @@ export default function App() {
       }
 
       if (inField || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.key === 'Enter' && e.target.closest?.('button,a,[role=tablist]')) return
 
       if (e.key === '/') {
         e.preventDefault()
@@ -930,6 +798,19 @@ export default function App() {
         onSelect: handleExportJSON,
       },
       {
+        id: 'personal-csv',
+        label: '个人 CSV（含笔记）',
+        info: '含收藏与阅读状态',
+        lineAbove: true,
+        onSelect: () => handleExportCSV(true),
+      },
+      {
+        id: 'personal-json',
+        label: '个人 JSON（含笔记）',
+        info: '含收藏与阅读状态',
+        onSelect: () => handleExportJSON(true),
+      },
+      {
         id: 'backup',
         label: '备份收藏与笔记 (.json)',
         info: `${savedStats.total} 条记录`,
@@ -976,18 +857,6 @@ export default function App() {
     return db.procs
       .map((label, i) => ({ value: label, label, count: facets.procCounts[i] || 0 }))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
-  }, [db, facets])
-
-  const affComboItems = useMemo(() => {
-    if (!db || !facets) return []
-    const out = []
-    for (let i = 0; i < db.normAffs.length; i++) {
-      const label = db.normAffs[i]
-      if (EXCLUDED_AFF_COMBO.has(label)) continue
-      out.push({ value: label, label, count: facets.normAffCounts[i] || 0 })
-    }
-    out.sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
-    return out
   }, [db, facets])
 
   // Compact strip series & ranking data
@@ -1175,7 +1044,7 @@ export default function App() {
   }, [filters, parsedQuery, activeVenueGroup])
 
   // Graceful missing database screen
-  if (!hasSource || !db) {
+  if (!manifest || !db) {
     return (
       <div className="ex-app" style={{ padding: 48, textAlign: 'center' }}>
         <h1 style={{ fontFamily: 'var(--font-serif)', fontWeight: 500 }}>
@@ -1202,6 +1071,7 @@ export default function App() {
       />
 
       {/* Sticky Top Bar w/ #0974 Morphing Dock Navbar & #1007 Download Picker */}
+      <h1 className="ex-sr-only">IEEE 集成电路与微波论文库</h1>
       <header className="ex-topbar">
         <div className="ex-container ex-topbar-inner">
           <button
@@ -1211,9 +1081,10 @@ export default function App() {
             title="返回论文列表"
           >
             <span className="ex-brand-en">IEEE 集成电路与微波论文库</span>
+            <span className="ex-brand-short">IEEE IC 论文库</span>
             <span className="ex-brand-cn">
               {allVenues.length} 刊（2000–2026）
-              {isLoadingShards ? ` · 加载分片 ${shardsLoaded}/${shardsTotal}…` : ''}
+              {isLoadingShards && !error && <span data-testid="shard-progress"> · 加载 {shardsLoaded}/{shardsTotal}</span>}
             </span>
           </button>
 
@@ -1242,7 +1113,7 @@ export default function App() {
                 trigger="split"
                 label={selectedIds.size > 0 ? `导出 (${selectedIds.size})` : '导出 CSV'}
                 icon={true}
-                onPrimaryClick={handleExportCSV}
+                onPrimaryClick={() => handleExportCSV()}
                 items={downloadItems}
                 menu={{ align: 'right', direction: 'down', minWidth: 256, zIndex: 900 }}
               />
@@ -1261,6 +1132,7 @@ export default function App() {
         </div>
       </header>
 
+      {error && <div role="alert" className="ex-regex-error">{error}</div>}
       {incomplete && (
         <div role="alert" className="ex-regex-error" data-testid="incomplete-data">
           未完整载入 {shardErrors.join('、')}。已载入 {allRows.length.toLocaleString()} / {db.meta.total.toLocaleString()} 条，检索与统计仅覆盖这些条目。
@@ -1415,7 +1287,7 @@ export default function App() {
                 <div className="ex-search-row" data-dakota-id="2583">
                   <div className="ex-search-input-wrap">
                     <ErrorBoundary label="TypewriterSearch #2583">
-                      <TypewriterSearch
+                      <QueryInput
                         ref={searchInputRef}
                         value={filters.query}
                         onChange={(val) => {
@@ -1518,7 +1390,7 @@ export default function App() {
                   db={db} venues={venueMetaList} facets={facets} total={sortedRows.length}
                   groups={venueGroups} activeGroup={activeVenueGroup}
                   topicItems={topicTabItems} subtagItems={subtagComboItems} procItems={procComboItems}
-                  affItems={affComboItems} toggleTopic={toggleTopic} onYears={handleChangeYearRange}
+                  toggleTopic={toggleTopic} onYears={handleChangeYearRange}
                   onReset={() => setFilters(p => ({
                     ...createDefaultFilters(), tab: p.tab, query: p.query, isRegex: p.isRegex, scope: p.scope,
                     sortBy: p.sortBy, sortDir: p.sortDir, papers: p.papers, savedFilter: p.savedFilter, folder: p.folder,
@@ -1727,14 +1599,10 @@ export default function App() {
               )}
 
               {/* Results Count, Sort & Density (#0941) */}
-              <div className="ex-results-bar">
+              <div className="ex-results-bar" aria-busy={busy || isLoadingShards}>
                 <div className="ex-results-left">
-                  {isLoadingShards && (
-                    <span className="ex-shard-badge" data-testid="shard-progress">
-                      正在加载刊物分片 {shardsLoaded}/{shardsTotal}…
-                    </span>
-                  )}
-                  <span className="ex-results-count" data-testid="results-count">
+                  <span className="ex-results-count" data-testid="results-count" role="status" aria-atomic="true" aria-busy={busy || isLoadingShards}>
+                    {isLoadingShards && <span className="ex-loading-hint">载入中 · </span>}
                     {facets.agendaCount > 0 ? (
                       <>
                         共 <strong>{sortedRows.length.toLocaleString()}</strong> 条
@@ -1808,7 +1676,7 @@ export default function App() {
                     rows={sortedRows}
                     scope={filters.scope}
                     saved={filters.tab === 'saved'}
-                    loading={isLoadingShards}
+                    loading={isLoadingShards || busy}
                     emptyLibrary={filters.tab === 'saved' && savedStats.total === 0}
                     onExplore={() => setTab('explore')}
                     density={userStore.density}
@@ -1905,6 +1773,14 @@ export default function App() {
         onToggleBookmark={handleToggleBookmark}
         onSetStatus={handleSetStatus}
         onSetNote={handleSetNote}
+        onResolveNotes={(doi, note) => setUserStore(prev => {
+          const noteCopies = { ...prev.noteCopies }
+          delete noteCopies[doi]
+          const notes = { ...prev.notes }
+          if (note) notes[doi] = note
+          else delete notes[doi]
+          return { ...prev, notes, noteCopies }
+        })}
         onFilterAuthor={filterByAuthor}
         onFilterAff={filterByAff}
         onFilterTopic={filterByTopic}

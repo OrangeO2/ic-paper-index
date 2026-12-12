@@ -877,7 +877,7 @@ function internGlobalNormAff(ctx, name) {
 /**
  * Hydrate a single per-venue shard (`window.__PAPERS_SHARDS[id]`) into indexed paper objects.
  */
-export function hydrateShard(shard, ctx) {
+export function hydrateShard(shard, ctx, lazy = false) {
   if (!shard || !Array.isArray(shard.rows)) return []
   const {
     venues, sections, volTypes, docTypes, topics,
@@ -893,7 +893,7 @@ export function hydrateShard(shard, ctx) {
 
   const decodedRawAffs = new Array(rawAffs.length)
   const normRawAffs = new Array(rawAffs.length)
-  for (let a = 0; a < rawAffs.length; a++) {
+  for (let a = 0; !lazy && a < rawAffs.length; a++) {
     const dec = decodeEntities(rawAffs[a])
     decodedRawAffs[a] = dec
     normRawAffs[a] = normalizeSearchText(dec, false)
@@ -904,15 +904,17 @@ export function hydrateShard(shard, ctx) {
     localToGlobalNa[i] = internGlobalNormAff(ctx, localNormAffs[i])
   }
 
-  const normAuthorPool = authorsInterned
+  const normAuthorPool = authorsInterned && !lazy
     ? authorPool.map((x) => foldBasicLatin(x || ''))
     : null
 
   const rows = shard.rows
-  const out = new Array(rows.length)
+  const start = ctx.nextId
+  ctx.nextId += rows.length
 
-  for (let i = 0; i < rows.length; i++) {
-    const id = ctx.nextId++
+  // The UI expands only rows it displays or exports. The search worker indexes every row.
+  function read(i) {
+    const id = start + i
     const r = rows[i]
     const vIdx = r[0]
     const yOff = r[1]
@@ -948,7 +950,7 @@ export function hydrateShard(shard, ctx) {
       for (let ai = 0; ai < alen; ai++) {
         const idx = auField[ai]
         authorList[ai] = authorPool[idx]
-        normAu[ai] = normAuthorPool[idx]
+        normAu[ai] = lazy ? foldBasicLatin(authorPool[idx]) : normAuthorPool[idx]
       }
       authors = alen > 0 ? authorList.join('; ') : ''
       _authors = alen > 0 ? normAu.join('; ') : ''
@@ -971,7 +973,7 @@ export function hydrateShard(shard, ctx) {
     const hasDoi = doi.startsWith('10.')
     const doiUrl = hasDoi ? `https://doi.org/${doi}` : ieeeUrl || ctx.manifest.externalRecords[doi]
     const affRaw = rawAffs[afIdx] || ''
-    const affDisp = decodedRawAffs[afIdx] || ''
+    const affDisp = lazy ? decodeEntities(affRaw) : decodedRawAffs[afIdx] || ''
     const topic = topics[tpIdx] || ''
     const hasRawLatex = title.indexOf('$') !== -1 || title.indexOf('\\') !== -1
     const titlePlain = hasRawLatex ? formatTitlePlainText(title) : title
@@ -980,7 +982,7 @@ export function hydrateShard(shard, ctx) {
       ? `${_titleNorm}\n${foldBasicLatin(title)}\n${foldBasicLatin(formatCitationTitle(title))}`
       : _titleNorm
 
-    const _affRaw = normRawAffs[afIdx]
+    const _affRaw = lazy ? normalizeSearchText(affDisp, false) : normRawAffs[afIdx]
     const _affCombined = _normAff ? `${_normAff}\n${_affRaw}` : _affRaw
     const _doi = doi.toLowerCase()
     const _topic = normTopics[tpIdx] || ''
@@ -991,7 +993,7 @@ export function hydrateShard(shard, ctx) {
       (_subtags ? `${_topic ? '\n' : ''}${_subtags}` : '') +
       (_procs ? `${_topic || _subtags ? '\n' : ''}${_procs}` : '')
 
-    out[i] = {
+    return {
       id,
       venue: venues[vIdx],
       venueId: vIdx,
@@ -1055,7 +1057,17 @@ export function hydrateShard(shard, ctx) {
       _tags,
     }
   }
-  return out
+  if (!lazy) return rows.map((_, i) => read(i))
+  return rows.map((r, i) => {
+    const doi = doiPrefixes[r[14]] + (r[15] || '')
+    const isAgenda = sections[r[2]] === 'agenda'
+    return { id: start + i, doi, _doi: doi.toLowerCase(), isAgenda,
+      is_tech: !isAgenda && !nonTechMap[docTypes[r[4]]], read, index: i }
+  })
+}
+
+export function expandPaper(row) {
+  return row.read(row.index)
 }
 
 /**
@@ -1779,7 +1791,7 @@ export function matchSavedFilter(paper, savedFilter, store) {
   if (savedFilter === 'reading') return st === 'reading'
   if (savedFilter === 'done') return st === 'done'
   if (savedFilter === 'noted') return hasNote
-  return starred || st !== 'unread' || hasNote || Boolean(store.folders?.[doi] || store.metrics?.[doi])
+  return starred || st !== 'unread' || hasNote || Boolean(store.folders?.[doi] || store.metrics?.[doi] || store.noteCopies?.[doi])
 }
 
 function buildSet(arr) {
@@ -2155,7 +2167,7 @@ export function computeZeroResultRecoveries(allRows, filters, userStore, parsedQ
   return candidates.slice(0, 6)
 }
 
-export function computeAnalytics(rows, db, { includeAgenda = false } = {}) {
+export function computeAnalytics(rows, db, { includeAgenda = false, summaryOnly = false } = {}) {
   let excludedAgenda = 0
   const years = Array.from({ length: 27 }, (_, i) => 2000 + i)
   const venues = db.venues || []
@@ -2230,7 +2242,7 @@ export function computeAnalytics(rows, db, { includeAgenda = false } = {}) {
       prVenueFlat[pid * nVenues + vId]++
     }
 
-    if (p.is_tech) {
+    if (!summaryOnly && p.is_tech) {
       // One paper per displayed name, even when initials coincide within the byline.
       for (const name of new Set(p.authorList)) {
         if (EXCLUDED_AUTHORS[name]) continue
@@ -2347,12 +2359,12 @@ export function csvCell(value) {
   return s
 }
 
-export function toCSV(papers, userStore) {
+export function toCSV(papers, { personal: userStore } = {}) {
   const headers = [
     '刊物', '年份', '分区', '卷/类型', '文献类型', 'Early Access',
     '页码', '论文标题', '作者', '规范机构', '原始第一作者机构',
     '主题分类', 'IC细分标签', '工艺节点', 'DOI', '题录链接',
-    '阅读状态', '收藏', '个人笔记', 'IEEE 文档号', '题录标识',
+    ...(userStore ? ['阅读状态', '收藏', '个人笔记'] : []), 'IEEE 文档号', '题录标识',
     'IEEE 链接', '卷号', '期次', '出版物编号', '期编号', 'IEEE 日期原文',
     '议程编号', '候选第一作者单位（待核）', '候选依据', '候选来源',
   ]
@@ -2380,9 +2392,7 @@ export function toCSV(papers, userStore) {
       (p.process || []).join('; '),
       p.hasDoi ? doi : '',
       p.doiUrl || `https://doi.org/${doi}`,
-      STATUS_LABELS[st] || '未读',
-      starred ? 'Yes' : 'No',
-      note,
+      ...(userStore ? [STATUS_LABELS[st] || '未读', starred ? 'Yes' : 'No', note] : []),
       p.arnumber,
       doi,
       p.ieeeUrl,
@@ -2574,7 +2584,7 @@ export function toIEEECitation(paper) {
   return parts.join(' ').replace(/,\s*\./g, '.').replace(/\s+/g, ' ').trim()
 }
 
-export function toJSON(papers, userStore) {
+export function toJSON(papers, { personal: userStore } = {}) {
   const items = papers.map((p) => {
     const entry = {
       venue: p.venue,
@@ -2630,6 +2640,7 @@ export function createEmptyUserStore() {
     bookmarks: {},
     status: {},
     notes: {},
+    noteCopies: {},
     folders: {},
     metrics: {},
     searches: [],
@@ -2650,7 +2661,14 @@ function localFields(obj) {
   const searches = Array.isArray(obj.searches)
     ? obj.searches.filter(s => typeof s?.hash === 'string' && s.hash.startsWith('#') && typeof s.name === 'string')
     : []
-  return { folders, metrics, searches }
+  const noteCopies = {}
+  for (const [id, list] of Object.entries(obj.noteCopies || {})) {
+    if (Array.isArray(list)) {
+      const copies = list.filter(text => typeof text === 'string' && text.trim())
+      if (copies.length) noteCopies[id] = copies
+    }
+  }
+  return { folders, metrics, searches, noteCopies }
 }
 
 export function loadUserStore() {
@@ -2684,25 +2702,6 @@ export function loadUserStore() {
   return base
 }
 
-export function saveUserStore(store) {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      version: 1,
-      density: store.density,
-      stripExpanded: Boolean(store.stripExpanded),
-      bookmarks: store.bookmarks || {},
-      status: store.status || {},
-      notes: store.notes || {},
-      folders: store.folders,
-      metrics: store.metrics,
-      searches: store.searches,
-    }))
-    return true
-  } catch {
-    return false
-  }
-}
-
 export function exportUserBackup(store) {
   return JSON.stringify({
     type: 'ieee_ssc_explorer_backup',
@@ -2715,6 +2714,7 @@ export function exportUserBackup(store) {
     bookmarks: { ...(store.bookmarks || {}) },
     status: { ...(store.status || {}) },
     notes: { ...(store.notes || {}) },
+    noteCopies: store.noteCopies,
     folders: store.folders,
     metrics: store.metrics,
     searches: store.searches,
@@ -2747,7 +2747,7 @@ export function parseUserBackup(jsonText) {
 }
 
 export function getSavedStats(store) {
-  const all = new Set([...Object.keys(store?.folders || {}), ...Object.keys(store?.metrics || {})])
+  const all = new Set([...Object.keys(store?.folders || {}), ...Object.keys(store?.metrics || {}), ...Object.keys(store?.noteCopies || {})])
   let starred = 0, want = 0, reading = 0, done = 0, noted = 0
   for (const [k, v] of Object.entries(store?.bookmarks || {})) {
     if (v) { all.add(k); starred++ }

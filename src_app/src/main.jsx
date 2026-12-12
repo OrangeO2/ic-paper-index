@@ -1,4 +1,5 @@
 import React from 'react'
+import { MotionConfig } from 'framer-motion'
 import { createRoot } from 'react-dom/client'
 import './styles/fonts.css'
 import './styles/app.css'
@@ -20,4 +21,4 @@ if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
   }
 }
 
-createRoot(document.getElementById('root')).render(<App />)
+createRoot(document.getElementById('root')).render(<MotionConfig reducedMotion="user"><App /></MotionConfig>)

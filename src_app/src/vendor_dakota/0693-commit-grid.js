@@ -398,7 +398,7 @@ function HeatmapCommitGrid(props) {
               },
               children: [
                 /*#__PURE__*/_jsx("span", {
-                  style: { fontSize: 10.5, color: "#9CA3AF", paddingRight: 6 },
+                  style: { fontSize: 10.5, color: "#5c687a", paddingRight: 6 },
                   children: "主题 / 年份",
                 }),
                 years.map((yr, c) => {
@@ -447,7 +447,7 @@ function HeatmapCommitGrid(props) {
                   /*#__PURE__*/_jsx("span", {
                     style: {
                       fontSize: 10,
-                      color: "#9CA3AF",
+                      color: "#5c687a",
                       textAlign: "right",
                       fontFamily: FONT_SANS,
                       paddingLeft: 4,
@@ -609,7 +609,7 @@ function HeatmapCommitGrid(props) {
                     fontFamily: FONT_MONO,
                     fontVariantNumeric: "tabular-nums",
                     fontSize: 10.5,
-                    color: "#9CA3AF",
+                    color: "#5c687a",
                   },
                   children:
                     mode === "share"

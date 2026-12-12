@@ -960,7 +960,7 @@ export default function RangeNavigator(props) {
         children: [
           /*#__PURE__*/_jsx("span", { children: years[0] }),
           /*#__PURE__*/_jsx("span", {
-            style: { fontFamily: FONT_SANS, fontSize: 10, color: "#9CA3AF" },
+            style: { fontFamily: FONT_SANS, fontSize: 10, color: "#5c687a" },
             children: "拖动两端筛选年份，双击重置",
           }),
           /*#__PURE__*/_jsx("span", { children: years[len - 1] }),

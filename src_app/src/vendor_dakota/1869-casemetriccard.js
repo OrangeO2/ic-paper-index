@@ -666,6 +666,7 @@ export default function CaseMetricCard(props) {
         /*#__PURE__*/_jsx("div", {
           className: "cm-item",
           role: "progressbar",
+          "aria-label": "筛选结果占出版题录的比例",
           "aria-valuenow": Math.round(targetProgress * 10) / 10,
           "aria-valuemin": 0,
           "aria-valuemax": 100,

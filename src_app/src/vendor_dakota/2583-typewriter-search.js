@@ -272,12 +272,12 @@ const TypewriterSearch = forwardRef(function TypewriterSearch(props, forwardedRe
             inputMode: "search",
             enterKeyHint: "search",
             value,
-            placeholder: focused ? focusedPlaceholder : "",
+            placeholder: focused || list.length === 0 ? focusedPlaceholder : "",
             onChange: (e) => updateValue(e.target.value),
             onFocus: () => setFocused(true),
             onBlur: () => setFocused(false),
             onKeyDown: (e) => {
-              if (e.key === "Escape" && value.length > 0) {
+              if (e.key === "Escape" && !e.nativeEvent.isComposing && value.length > 0) {
                 e.preventDefault();
                 clearInput();
               }

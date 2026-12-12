@@ -53,7 +53,15 @@ export function routeHash(f, paper = null) {
   return p.size ? '#' + p : ''
 }
 
+export function paperPath(key) {
+  const slug = key.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')
+  return 'p/' + slug.slice(-2) + '/' + slug + '.html'
+}
+
 export function publicLink(filters, paper) {
   const site = location.protocol === 'file:' ? 'https://orangeo2.github.io/ic-paper-index/' : location.href.split('#')[0]
+  if (paper && (window.PAPERS_MANIFEST?.previews || location.protocol === 'file:')) {
+    return new URL(paperPath(paper), site).href
+  }
   return site + routeHash(filters, paper)
 }

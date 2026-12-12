@@ -333,7 +333,7 @@ function FilterBar(props) {
                     fontVariantNumeric: "tabular-nums",
                     fontSize: "0.86em",
                     fontWeight: 400,
-                    opacity: isActive ? 0.78 : 0.6,
+                    opacity: isActive ? 0.85 : 1,
                   },
                   children: typeof item.count === "number" ? item.count.toLocaleString("en-US") : item.count,
                 }),

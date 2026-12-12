@@ -10,6 +10,7 @@ import React, {
 import { FormattedTitle, HighlightText } from '../lib/latex.jsx'
 import {
   STATUS_LABELS,
+  expandPaper,
   matchContext,
   formatDocTypeLabel,
   formatVenueAbbr,
@@ -206,7 +207,10 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
   )
 
   if (rows.length === 0 && loading) {
-    return <div className="ex-empty" role="status">正在加载题录…</div>
+    return <div className="ex-loading" role="status">
+      <span>正在加载题录…</span>
+      {[0, 1, 2, 3].map(n => <div key={n} className="ex-loading-row" aria-hidden="true"><i /><i /></div>)}
+    </div>
   }
   if (emptyLibrary) {
     return <div className="ex-empty">
@@ -265,7 +269,7 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
 
   const visibleItems = []
   for (let i = startIdx; i <= endIdx; i++) {
-    const paper = rows[i]
+    const paper = expandPaper(rows[i])
     const isExpanded = expandedIds.has(paper.id)
     const isSelected = selectedIds.has(paper.id)
     const isBookmarked = Boolean(userStore?.bookmarks?.[paper.doi])
@@ -443,6 +447,7 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
       <div
         key={paper.id}
         className="ex-list-row-slot"
+        role="listitem" aria-posinset={i + 1} aria-setsize={rows.length}
         style={{ transform: `translateY(${offsets[i]}px)` }}
         ref={measureRowRef(paper.id)}
       >

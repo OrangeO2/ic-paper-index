@@ -85,6 +85,7 @@ export function DetailDrawer({
   onToggleBookmark,
   onSetStatus,
   onSetNote,
+  onResolveNotes,
   onFilterAuthor,
   onFilterAff,
   onFilterTopic,
@@ -114,6 +115,7 @@ export function DetailDrawer({
     if (!open || !paper) return
     const onKey = (e) => {
       const tag = (e.target?.tagName || '').toUpperCase()
+      if (e.defaultPrevented || e.target.closest('[role=tablist]')) return
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
       if (e.key === 'ArrowLeft') { e.preventDefault(); onPrev() }
       else if (e.key === 'ArrowRight') { e.preventDefault(); onNext() }
@@ -126,8 +128,8 @@ export function DetailDrawer({
     if (!paper) return ''
     if (citeFormat === 'bib') return paperToBibTeX(paper)
     if (citeFormat === 'ieee') return toIEEECitation(paper)
-    return toJSON([paper], userStore)
-  }, [paper, citeFormat, userStore])
+    return toJSON([paper])
+  }, [paper, citeFormat])
 
   const isBookmarked = Boolean(paper && userStore?.bookmarks?.[paper.doi])
   const curStatus = (paper && userStore?.status?.[paper.doi]) || 'unread'
@@ -353,6 +355,17 @@ export function DetailDrawer({
               placeholder="记录核心拓扑、FOM、功耗、效率或复现要点…"
               data-testid="drawer-note-textarea"
             />
+            {userStore.noteCopies[paper.doi]?.length > 0 && (
+              <div className="ex-note-copies">
+                <strong>这篇论文有另一份笔记</strong>
+                {userStore.noteCopies[paper.doi].map((text, i) => <p key={i}>{text}</p>)}
+                <button className="ex-btn-sm" onClick={() => onResolveNotes(paper.doi,
+                  [...new Set([curNote, ...userStore.noteCopies[paper.doi]])].filter(Boolean).join('\n\n'))}>
+                  合并笔记
+                </button>
+                <button className="ex-link-btn" onClick={() => onResolveNotes(paper.doi, curNote)}>仅保留输入框内容</button>
+              </div>
+            )}
           </div>
 
           {related.length > 0 && <section className="ex-drawer-sec">
@@ -399,7 +412,7 @@ export function DetailDrawer({
                   {citeCopied ? '✓ 已复制' : '复制'}
                 </button>
               </div>
-              <pre className="ex-cite-pre" data-testid="drawer-cite-pre">
+              <pre className="ex-cite-pre" data-testid="drawer-cite-pre" tabIndex={0} role="region" aria-label="引文内容">
                 {citationText}
               </pre>
             </div>

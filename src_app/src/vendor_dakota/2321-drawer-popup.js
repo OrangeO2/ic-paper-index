@@ -101,10 +101,33 @@ export default function Drawer(props) {
     if (typeof document === "undefined") return;
     if (isOpen) {
       prevFocusRef.current = document.activeElement;
+      // The drawer is portaled to body, so the application behind it can be made inert.
+      const app = document.getElementById("root");
+      if (app) app.inert = true;
+      const contain = (event) => {
+        const panel = panelRef.current;
+        if (!panel || event.key !== "Tab") return;
+        const nodes = [...panel.querySelectorAll("a[href], button:enabled, input:enabled, textarea:enabled, select:enabled, [tabindex='0']")]
+          .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
+        const first = nodes[0], last = nodes[nodes.length - 1];
+        if (!first) return;
+        if (event.shiftKey && (document.activeElement === panel || document.activeElement === first)) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      };
+      document.addEventListener("keydown", contain);
       const raf = requestAnimationFrame(() => {
         panelRef.current?.focus?.({ preventScroll: true });
       });
-      return () => cancelAnimationFrame(raf);
+      return () => {
+        cancelAnimationFrame(raf);
+        if (app) app.inert = false;
+        document.removeEventListener("keydown", contain);
+      };
     } else if (prevFocusRef.current) {
       const target = prevFocusRef.current;
       prevFocusRef.current = null;

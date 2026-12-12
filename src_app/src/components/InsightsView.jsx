@@ -180,7 +180,7 @@ export function InsightsView({
           {hitRange}
         </span>
       </div>
-      <div className="ex-mv-rows ex-mv-rows--scroll">
+      <div className="ex-mv-rows ex-mv-rows--scroll" role="region" tabIndex={0} aria-label="各刊篇数排行">
         {venueBreakdownList.map((v) => {
           const pct = total > 0 ? (v.val / total) * 100 : 0
           return (

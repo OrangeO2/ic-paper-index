@@ -52,11 +52,11 @@ export function CompareDialog({ papers, metrics, onChange, onClose }) {
         <strong>论文对比 · {papers.length}</strong>
         <ChoiceMenu label="对比模板" value={template} onChange={setTemplate}
           options={Object.keys(templates).map(name => ({ value: name, label: name }))} />
-        <button className="ex-btn-sm is-primary" type="button" onClick={download}>导出对比 CSV</button>
+        <button className="ex-btn-sm is-primary" type="button" onClick={download} title="包含手动填写的指标、测试条件及出处">导出对比 CSV</button>
         <button className="ex-btn-sm" type="button" onClick={onClose}>关闭</button>
       </div>
       <p>题录来自索引。请按原文填写数值、单位、测试条件和出处，自动保存到本机，可随收藏备份。</p>
-      <div className="ex-compare-scroll">
+      <div className="ex-compare-scroll" tabIndex={0} role="region" aria-label="论文对比数据">
         <table>
           <thead><tr><th scope="col">对比项</th>{papers.map((p, i) =>
             <th key={p.doi} scope="col"><a href={p.doiUrl} target="_blank" rel="noreferrer">

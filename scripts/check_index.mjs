@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readRoute, routeHash } from '../src_app/src/lib/routes.js'
 import { relatedPapers } from '../src_app/src/lib/related.js'
-import { parseQuery, parseUserBackup, exportUserBackup, computeZeroResultRecoveries } from '../src_app/src/lib/paperEngine.js'
+import { parseQuery, parseUserBackup, exportUserBackup, computeZeroResultRecoveries, expandPaper, toCSV } from '../src_app/src/lib/paperEngine.js'
 import { createHydrationContext, hydrateShard, createDefaultFilters, runQueryAndFacets,
   createEmptyUserStore, computeAnalytics, toJSON, toIEEECitation, paperToBibTeX } from '../src_app/src/lib/paperEngine.js'
 
@@ -10,13 +10,19 @@ globalThis.window = {}
 await import('../data/manifest.js')
 const manifest = window.PAPERS_MANIFEST
 const ctx = createHydrationContext(manifest)
+const display = createHydrationContext(manifest)
 const papers = []
 for (const meta of manifest.shards) {
   await import('../' + meta.file)
   const shard = window.__PAPERS_SHARDS[meta.id]
   assert.equal(shard.venue, meta.venue)
   assert.equal(shard.rows.length, meta.count)
-  papers.push(...hydrateShard(shard, ctx))
+  const indexed = hydrateShard(shard, ctx)
+  const refs = hydrateShard(shard, display, true)
+  for (const i of [0, Math.floor(indexed.length / 2), indexed.length - 1]) {
+    assert.deepEqual(expandPaper(refs[i]), indexed[i])
+  }
+  papers.push(...indexed)
 }
 const db = { ...manifest, normAffs: ctx.normAffs }
 const saved = createEmptyUserStore()
@@ -126,6 +132,12 @@ const personal = { ...createDefaultFilters(), tab: 'saved', folder: 'group', que
 assert.equal(routeHash(personal), '#tab=saved')
 assert.deepEqual(runQueryAndFacets(papers, personal, db, library).rows, [pair[0]])
 assert.equal(find(personal.query).length, 0)
+for (const format of [toCSV, toJSON]) {
+  assert.ok(!format(pair).includes('onlyInLocalNotes'))
+  assert.ok(!format(pair, library).includes('onlyInLocalNotes'))
+  assert.ok(format(pair, { personal: library }).includes('onlyInLocalNotes'))
+}
+assert.ok(!toCSV(pair).includes('个人笔记'))
 const restored = parseUserBackup(exportUserBackup(library))
 for (const key of ['notes', 'folders', 'metrics', 'searches']) assert.deepEqual(restored[key], library[key])
 assert.deepEqual(parseUserBackup('{"notes":{"old":"note"}}').notes, {old: 'note'})

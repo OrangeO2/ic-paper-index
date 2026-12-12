@@ -27,3 +27,5 @@ Thumbs.db
 *.OUT
 *.SUM
 svdb/
+
+_site/

@@ -39,8 +39,10 @@ body {
   --ink: #111827;
   --ink-strong: #18181b;
   --ink-2: #4b5563;
-  --muted: #6b7280;
-  --subtle: #9ca3af;
+  --muted: #596575;
+  --subtle: #626d7e;
+  --duration-control: 160ms;
+  --ease-control: cubic-bezier(.2,0,0,1);
   --accent: #2563eb;
   --accent-soft: rgba(37, 99, 235, 0.08);
   --danger: #b91c1c;
@@ -1171,6 +1173,14 @@ body {
 
 /* ---------- Shortcuts Modal & Toast ---------- */
 .ex-modal-backdrop {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  font: 13px/1.5 var(--font-sans);
+  color: var(--ink);
   position: fixed;
   inset: 0;
   z-index: 200;
@@ -1559,19 +1569,6 @@ body {
   flex: 0 0 6px;
 }
 
-.ex-shard-badge {
-  display: inline-flex;
-  align-items: center;
-  margin-right: 10px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid #BFDBFE;
-  background: #EFF6FF;
-  color: #1D4ED8;
-  font-family: var(--font-mono);
-  font-size: 11px;
-}
-
 .ex-mv-rows--scroll {
   max-height: 220px;
   overflow-y: auto;
@@ -1705,12 +1702,12 @@ body:has(.ex-compare[open]) { overflow: hidden; }
   padding: 0 10px;
   height: 32px;
   max-width: 210px;
-  transition: background .15s, border-color .15s, box-shadow .15s;
+  transition: background var(--duration-control), border-color var(--duration-control), box-shadow var(--duration-control);
 }
 .ex-choice > span { text-overflow: ellipsis; overflow: hidden; }
 .ex-choice:hover, .ex-choice[aria-expanded=true] { background: var(--surface); border-color: var(--border-strong); }
 .ex-choice.is-compact { height: 26px; padding: 0 5px 0 8px; font-size: 11.5px; border-radius: 6px; background: var(--surface); gap: 4px; }
-.ex-chevron { transition: transform .2s cubic-bezier(.22,.68,.25,1); flex-shrink: 0; color: #687182; }
+.ex-chevron { transition: transform var(--duration-control) var(--ease-control); flex-shrink: 0; color: #687182; }
 .ex-chevron.is-open { transform: rotate(180deg); }
 .ex-options {
   position: fixed;
@@ -1743,7 +1740,7 @@ body:has(.ex-compare[open]) { overflow: hidden; }
 }
 .ex-filter-trigger {
   position: relative; isolation: isolate; height: 32px; border-radius: 9px;
-  white-space: nowrap; color: #545f71; transition: color .16s, background .16s;
+  white-space: nowrap; color: #545f71; transition: color var(--duration-control), background var(--duration-control);
 }
 .ex-filter-trigger:hover { background: #eaedf1; color: var(--ink); }
 .ex-filter-trigger[aria-expanded=true], .ex-filter-trigger[data-applied=true] { color: #101827; }
@@ -1816,3 +1813,65 @@ body:has(.ex-compare[open]) { overflow: hidden; }
 @media (max-width: 360px) {
   .ex-filter-value .ex-venue-groups { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+.ex-brand-short { display: none; }
+.ex-note-copies { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+.ex-note-copies p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ex-sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; clip-path: inset(50%); white-space: nowrap; }
+.ex-modal-backdrop::backdrop { background: transparent; }
+body:has(.ex-modal-backdrop[open]) { overflow: hidden; }
+.ex-app :focus-visible, dialog :focus-visible, [data-drawer-panel] :focus-visible {
+  outline: 2px solid #245ecc; outline-offset: 2px;
+}
+.ex-query-input input:focus-visible { outline: none; }
+.ex-query-input form:focus-within { border-color: #2563eb !important; }
+.ex-query-input form:focus-within button:focus-visible { outline-offset: -2px; }
+.ex-results-bar[aria-busy=true] .ex-results-count { color: var(--muted); }
+.ex-loading-hint { font-size: 12px; }
+.ex-loading { min-height: 62vh; padding-top: 6px; font-size: 12px; color: var(--muted); }
+.ex-loading-row { display: grid; gap: 14px; padding: 22px 5%; border-bottom: 1px solid var(--border); }
+.ex-loading-row i { height: 12px; width: 83%; border-radius: 4px; background: #eef0f3; }
+.ex-loading-row i + i { width: 50%; height: 9px; }
+.ex-list-viewport, .ex-main { min-height: 65vh; }
+.ex-main { min-height: 100svh; }
+.ex-list-row-slot, .ex-results-bar { scroll-margin-top: 120px; }
+.ex-paper-title, .ex-drawer-title { text-wrap: pretty; }
+.ex-drawer-note::placeholder, .ex-folder-form input::placeholder, .ex-cell input::placeholder { color: #657080; }
+@media (max-width: 720px) {
+  .ex-results-bar { align-content: center; min-height: 84px; }
+  .ex-results-left { min-width: 0; width: 100%; }
+  .ex-results-left .ex-count-mono { font-size: 10.5px; }
+  .ex-loading-row { padding: 24px 6%; min-height: 140px; align-content: start; }
+  .ex-loading-row i { box-shadow: 0 20px #eef0f3; }
+  .ex-loading-row i + i { margin-top: 20px; box-shadow: none; }
+  .ex-drawer-footer { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .ex-brand-cn { white-space: nowrap; font-size: 10px; }
+}
+@media (max-width: 440px) {
+  .ex-query-input form { flex-wrap: wrap; row-gap: 0 !important; }
+  .ex-query-input form:focus-within [data-ts-right-slot] { flex-basis: 100%; justify-content: flex-end; padding: 0 0 7px; }
+  .ex-query-input form:focus-within input { min-height: 40px; }
+  .ex-query-input form:focus-within { min-height: 78px !important; }
+  .ex-compare-scroll { overscroll-behavior-x: contain; }
+  .ex-brand-cn [data-testid=shard-progress] { font-size: 9px; }
+  .ex-loading-hint { display: none; }
+}
+@media (max-width: 375px) {
+  .ex-brand-en { display: none; }
+  .ex-brand-short { display: block; font-size: 14px; font-weight: 600; }
+  .ex-brand-cn { letter-spacing: -.04em; }
+  .ex-query-input form [data-ts-right-slot] { flex-basis: 100%; justify-content: flex-end; padding-bottom: 7px; }
+  .ex-query-input form input { min-height: 40px; }
+  .ex-results-left .ex-count-mono { font-size: 10px; }
+}
+@media (pointer: coarse) {
+  .ex-filter-trigger, .ex-results-right .ex-choice, .ex-drawer-nav button, .ex-btn-sm { min-height: 36px; }
+  .ex-chip-x { min-width: 26px; min-height: 28px; }
+  .ex-venue-pill { min-height: 34px; }
+  [data-paper-row] input[type=checkbox] { width: 20px !important; height: 20px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ex-app *, [data-drawer-panel] *, dialog * { transition-duration: 0s !important; animation-duration: .01ms !important; }
+}
+
+.ex-boot { font: 14px/1.5 var(--font-sans); color: #475569; text-align: center; padding: 12vh 20px; }

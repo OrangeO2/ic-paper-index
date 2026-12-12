@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
 
 const SHORTCUTS = [
   ['/', '或 Ctrl+K', '聚焦搜索框'],
@@ -44,30 +44,19 @@ const EXAMPLE_QUERIES = [
 ]
 
 export function ShortcutsModal({ open, onClose, onRunExampleQuery, manifest }) {
-  useEffect(() => {
+  const dialog = useRef(null)
+  useLayoutEffect(() => {
     if (!open) return
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open, onClose])
+    const panel = dialog.current
+    panel.showModal()
+    return () => panel.close()
+  }, [open])
 
   if (!open) return null
 
   return (
-    <div
-      className="ex-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-label="快捷键与搜索语法"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose()
-      }}
-    >
+    <dialog ref={dialog} className="ex-modal-backdrop" aria-label="快捷键与搜索语法"
+      onCancel={onClose} onClick={e => { if (e.target === e.currentTarget) onClose() }}>
       <div className="ex-modal-card ex-modal-card--wide">
         <div className="ex-modal-head">
           <h3 className="ex-modal-title">快捷键与搜索语法</h3>
@@ -151,6 +140,6 @@ export function ShortcutsModal({ open, onClose, onRunExampleQuery, manifest }) {
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

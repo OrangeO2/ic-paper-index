@@ -187,7 +187,7 @@ function RecordFilters({ filters: f, update, facets, db }) {
 }
 
 export function FilterBar({ filters: f, setFilters, venues, groups, activeGroup, facets, db,
-  topicItems, subtagItems, procItems, affItems, toggleTopic, onYears, onReset, total }) {
+  topicItems, subtagItems, procItems, toggleTopic, onYears, onReset, total }) {
   const [panel, setPanel] = useState(null)
   const [height, setHeight] = useState(0)
   const root = useRef(null)
@@ -203,6 +203,12 @@ export function FilterBar({ filters: f, setFilters, venues, groups, activeGroup,
     ['more', '工艺与单位', '工艺与单位', f.procs.length + f.normAffs.length],
   ]
   const active = tabs.some(t => t[3])
+  const affItems = React.useMemo(() => {
+    if (panel !== 'more') return []
+    return db.normAffs.map((label, i) => ({ value: label, label, count: facets.normAffCounts[i] || 0 }))
+      .filter(({ label }) => label && label !== '未获取' && label !== '无署名（编辑部）')
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+  }, [db, facets, panel])
 
   useLayoutEffect(() => {
     if (!panel) { setHeight(0); return }

@@ -50,7 +50,7 @@ const DEFAULT_GLIDE = {
 
 const DEFAULT_TEXT_COLORS = {
   active: "#111827",
-  inactive: "#6B7280",
+  inactive: "#535F70",
 };
 
 const DEFAULT_TRANSITION = {
@@ -316,7 +316,7 @@ export default function SmartToggleSwitch(props) {
                     fontVariantNumeric: "tabular-nums",
                     fontSize: "0.86em",
                     fontWeight: 400,
-                    opacity: isActive ? 0.65 : 0.6,
+                    opacity: 1,
                   },
                   children: item.count,
                 }),
