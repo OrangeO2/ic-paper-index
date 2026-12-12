@@ -1,7 +1,7 @@
 // Run with node scripts/check_index.mjs, using only the public release files.
 import assert from 'node:assert/strict'
 import { createHydrationContext, hydrateShard, createDefaultFilters, runQueryAndFacets,
-  createEmptyUserStore, toJSON, toIEEECitation, paperToBibTeX } from '../src_app/src/lib/paperEngine.js'
+  createEmptyUserStore, computeAnalytics, toJSON, toIEEECitation, paperToBibTeX } from '../src_app/src/lib/paperEngine.js'
 
 globalThis.window = {}
 await import('../data/manifest.js')
@@ -17,8 +17,8 @@ for (const meta of manifest.shards) {
 }
 const db = { ...manifest, normAffs: ctx.normAffs }
 const saved = createEmptyUserStore()
-const find = (query, hideNonTech=true) => runQueryAndFacets(papers, {
-  ...createDefaultFilters(), query, hideNonTech,
+const find = (query, hideNonTech=true, recordScope='all') => runQueryAndFacets(papers, {
+  ...createDefaultFilters(), query, hideNonTech, recordScope,
 }, db, saved).rows
 const tech = papers.filter(p => ['正式论文', '论文', '综述或简报', '主旨报告', 'Tutorial / Short Course'].includes(p.doc_type))
 const doiSet = rows => new Set(rows.map(p => p.doi.toLowerCase()))
@@ -28,12 +28,32 @@ const ids = papers.map(p => p.arnumber).filter(Boolean)
 assert.equal(new Set(ids).size, ids.length)
 assert.equal(tech.length, db.meta.technicalTotal)
 assert.equal(db.venues.length, 15)
-assert.deepEqual(doiSet(find('')), doiSet(tech))
+const agenda = papers.filter(p => p.section === 'agenda')
+const visible = [...tech, ...agenda]
+assert.deepEqual(doiSet(find('')), doiSet(visible))
+assert.deepEqual(doiSet(find('', true, 'published')), doiSet(tech))
+assert.deepEqual(doiSet(find('', true, 'agenda')), doiSet(agenda))
+assert.equal(agenda.length, 154)
+assert.equal(find('venue:A-SSCC year:2026').length, 149)
+assert.equal(find('venue:A-SSCC year:2026', true, 'published').length, 0)
+assert.equal(find('year:2006 venue:VLSI-C', true, 'agenda').length, 2)
+assert.equal(find('year:2009 venue:VLSI-T', true, 'agenda').length, 1)
+assert.equal(find('year:2017 venue:CICC', true, 'agenda').length, 2)
+assert.equal(tech.filter(p => p.candidateAff).length, 9)
+assert.equal(tech.filter(p => p.candidateAff && p.norm_aff !== '未获取').length, 0)
+assert.equal(computeAnalytics(agenda, db).total, 0)
+assert.equal(computeAnalytics(papers, db).total, db.meta.publicationTotal)
+assert.equal(computeAnalytics(visible, db).total, db.meta.technicalTotal)
+for (const p of agenda) {
+  assert.ok(p.agendaSlot && p.authorList.length && p.aff && !p.hasDoi && !p.arnumber && !p.pages)
+  assert.match(paperToBibTeX(p), /^@misc\{/)
+  assert.match(toIEEECitation(p), /conference program/)
+}
 assert.equal(find('', false).length, papers.length)
 for (const venue of db.venues) {
   const matches = tech.filter(p => p.venue === venue)
   assert.equal(matches.length, db.meta.byVenue[venue].technical)
-  assert.deepEqual(doiSet(find('venue:' + venue)), doiSet(matches), venue)
+  assert.deepEqual(doiSet(find('venue:' + venue)), doiSet(visible.filter(p => p.venue === venue)), venue)
   assert.deepEqual(doiSet(find('v:' + venue, false)), doiSet(papers.filter(p => p.venue === venue)), venue)
 }
 for (const [q, predicate] of [
@@ -44,7 +64,7 @@ for (const [q, predicate] of [
   ['proc:GAA', p => p.process.includes('GAA')],
   ['proc:GaAs', p => p.process.includes('GaAs')],
   ['tag:WPT', p => p.subtags.includes('WPT / 无线供电')],
-]) assert.deepEqual(doiSet(find(q)), doiSet(tech.filter(predicate)), q)
+]) assert.deepEqual(doiSet(find(q)), doiSet(visible.filter(predicate)), q)
 function single(q) {
   const rows = find(q)
   assert.equal(rows.length, 1, q)
@@ -67,8 +87,8 @@ for (const p of papers.filter(p => !p.doi.startsWith('10.'))) {
   const item = JSON.parse(toJSON([p], saved)).papers[0]
   assert.equal(item.doi, null)
   assert.equal(item.recordId, p.doi)
-  assert.match(item.doiUrl, /^https:\/\/(ieeexplore\.ieee\.org|graphsearch\.epfl\.ch|openalex\.org)\//)
+  assert.match(item.doiUrl, /^https:\/\/(ieeexplore\.ieee\.org|graphsearch\.epfl\.ch|openalex\.org|www\.a-sscc2026\.org|archive\.vlsisymposium\.org|ieee-cicc\.org)\//)
   assert.doesNotMatch(paperToBibTeX(p), /\n\s*doi\s*=/i)
   assert.ok(toIEEECitation(p).includes(item.doiUrl))
 }
-console.log('Verified', db.venues.length, 'venues,', papers.length, 'records,', tech.length, 'default results.')
+console.log('Verified', db.venues.length, 'venues,', papers.length, 'records,', visible.length, 'default results,', tech.length, 'in publication statistics.')

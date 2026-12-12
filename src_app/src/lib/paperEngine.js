@@ -943,6 +943,9 @@ export function hydrateShard(shard, ctx) {
     const docType = docTypes[dtIdx]
     const doi = doiPrefixes[dpIdx] + ds
     const related = ctx.manifest.related?.[doi]
+    const isAgenda = sections[sIdx] === 'agenda'
+    const agendaSlot = ctx.manifest.agendaSlots[doi] || ''
+    const candidateAff = ctx.manifest.candidateAffiliations[doi]
     const isIeeeId = doi.startsWith('ieee:')
     const hasDoi = doi.startsWith('10.')
     const doiUrl = hasDoi ? `https://doi.org/${doi}` : ieeeUrl || ctx.manifest.externalRecords[doi]
@@ -979,7 +982,10 @@ export function hydrateShard(shard, ctx) {
       volTypeId: vtIdx,
       doc_type: docType,
       docTypeId: dtIdx,
-      is_tech: !nonTechMap[docType],
+      is_tech: !isAgenda && !nonTechMap[docType],
+      isAgenda,
+      agendaSlot,
+      candidateAff,
       pages: pg,
       pagesFormatted: formatPageRange(pg),
       pageCount: parsePageCount(pg),
@@ -1043,7 +1049,8 @@ export function loadShardScript(shardMeta) {
       return
     }
     const script = document.createElement('script')
-    script.src = `./${shardMeta.file}`
+    const version = window.PAPERS_MANIFEST.generatedAt
+    script.src = `./${shardMeta.file}?v=${encodeURIComponent(version)}`
     script.async = true
     script.onload = () => {
       const data = window.__PAPERS_SHARDS && window.__PAPERS_SHARDS[shardMeta.id]
@@ -1474,6 +1481,7 @@ function matchAtom(paper, atom, defaultScope) {
       matchAtomInText(atom, paper._aff) ||
       matchAtomInText(atom, paper._doi) ||
       paper.arnumber === atom.raw || paper.related?.alias === atom.raw.toLowerCase() ||
+      (paper.isAgenda && paper.agendaSlot.split(' ')[0].toLowerCase() === atom.raw.toLowerCase()) ||
       matchAtomInText(atom, paper._tags)
     )
   }
@@ -1586,6 +1594,7 @@ export function createDefaultFilters() {
     venues: [], // [] = all; ['ISSCC'] / ['CICC'] / ['JSSC']
     yearRange: [2000, 2026],
     hideNonTech: true,
+    recordScope: 'all',
     tutorialOnly: false,
     eaOnly: false,
     volTypes: [],
@@ -1707,6 +1716,12 @@ function matchTagList(paperTags, selectedArr, selectedSet, mode) {
 /**
  * Single-pass filter + exact disjunctive facet accumulation.
  */
+function inRecordScope(paper, scope) {
+  if (scope === 'published') return !paper.isAgenda
+  if (scope === 'agenda') return paper.isAgenda
+  return true
+}
+
 export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) {
   const pq = parsedQuery || parseQuery(filters.query, filters.isRegex)
   const scope = filters.scope || 'all'
@@ -1742,6 +1757,7 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
   const normAffCounts = new Int32Array(db.normAffs.length)
   const volTypeCounts = Object.create(null)
   let nonTechCount = 0
+  let agendaCount = 0
   let tutorialCount = 0
   let eaCount = 0
 
@@ -1763,6 +1779,7 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
 
   for (let i = 0; i < allRows.length; i++) {
     const p = allRows[i]
+    if (!inRecordScope(p, filters.recordScope)) continue
     if (savedTab && !matchSavedFilter(p, savedFilter, userStore)) continue
     if (tab === 'tutorials' && p.sectionId !== 1) continue
     if (authorTarget && p.authorList.indexOf(authorTarget) === -1) continue
@@ -1771,7 +1788,7 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
     let fail = 0
     if (venueSet && !venueSet[p.venue]) fail |= F_VENUE
     if (yearFiltered && (p.year < yMin || p.year > yMax)) fail |= F_YEAR
-    if (hideNonTech && !p.is_tech) fail |= F_NONTECH
+    if (hideNonTech && !p.is_tech && !p.isAgenda) fail |= F_NONTECH
     if (tutOnly && p.sectionId !== 1) fail |= F_TUT
     if (eaOnly && !p.is_ea) fail |= F_EA
     if (docTypeSet && !docTypeSet[p.doc_type]) fail |= F_DOCTYPE
@@ -1784,14 +1801,15 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
     const vid = p.venueId
     if (fail === 0) {
       matched.push(p)
+      if (p.isAgenda) agendaCount++
       matchedVenueCountsArr[vid]++
     }
     if ((fail & ~F_VENUE) === 0) venueCountsArr[vid]++
-    if ((fail & ~F_YEAR) === 0) brushByVenueYearArr[vid][p.yearIdx]++
+    if ((fail & ~F_YEAR) === 0 && !(tab === 'insights' && p.isAgenda)) brushByVenueYearArr[vid][p.yearIdx]++
     if ((fail & ~F_TOPIC) === 0) topicCounts[p.topicId]++
     if ((fail & ~(F_DOCTYPE | F_NONTECH)) === 0) {
       docTypeCounts[p.docTypeId]++
-      if (!p.is_tech) nonTechCount++
+      if (!p.is_tech && !p.isAgenda) nonTechCount++
     }
     if ((fail & ~(F_TUT | F_VOLTYPE | F_EA)) === 0 && p.sectionId === 1) tutorialCount++
     if ((fail & ~(F_EA | F_TUT | F_VOLTYPE)) === 0 && p.is_ea) eaCount++
@@ -1830,6 +1848,7 @@ export function runQueryAndFacets(allRows, filters, db, userStore, parsedQuery) 
       normAffCounts,
       volTypeCounts,
       nonTechCount,
+      agendaCount,
       tutorialCount,
       eaCount,
       brushByVenueYear,
@@ -1902,7 +1921,8 @@ function countMatchesFast(allRows, filters, userStore, parsedQuery) {
   for (let i = 0; i < allRows.length; i++) {
     const p = allRows[i]
     if (savedTab && !matchSavedFilter(p, savedFilter, userStore)) continue
-    if (hideNonTech && !p.is_tech) continue
+    if (!inRecordScope(p, filters.recordScope)) continue
+    if (hideNonTech && !p.is_tech && !p.isAgenda) continue
     if (tutOnly && p.sectionId !== 1) continue
     if (eaOnly && !p.is_ea) continue
     if (venueSet && !venueSet[p.venue]) continue
@@ -1944,6 +1964,9 @@ export function computeZeroResultRecoveries(allRows, filters, userStore, parsedQ
     if (count > 0) candidates.push({ id, label, count, patch })
   }
 
+  if (filters.recordScope && filters.recordScope !== 'all') {
+    tryCand('all-records', '同时检索出版题录和会议议程', { recordScope: 'all' })
+  }
   if (filters.hideNonTech) {
     tryCand('show-nontech', '显示非技术与重复项', { hideNonTech: false })
   }
@@ -2026,7 +2049,8 @@ export function computeZeroResultRecoveries(allRows, filters, userStore, parsedQ
   return candidates.slice(0, 6)
 }
 
-export function computeAnalytics(rows, db) {
+export function computeAnalytics(rows, db, { includeAgenda = false } = {}) {
+  let excludedAgenda = 0
   const years = Array.from({ length: 27 }, (_, i) => 2000 + i)
   const venues = db.venues || []
   const nVenues = venues.length
@@ -2065,6 +2089,10 @@ export function computeAnalytics(rows, db) {
 
   for (let i = 0; i < rows.length; i++) {
     const p = rows[i]
+    if (p.isAgenda && !includeAgenda) {
+      excludedAgenda++
+      continue
+    }
     const vId = p.venueId
     const yIdx = p.yearIdx
     totalByYear[yIdx]++
@@ -2183,7 +2211,8 @@ export function computeAnalytics(rows, db) {
   }
 
   return {
-    total: rows.length,
+    total: rows.length - excludedAgenda,
+    excludedAgenda,
     years,
     byVenue,
     byVenueYear,
@@ -2219,6 +2248,7 @@ export function toCSV(papers, userStore) {
     '主题分类', 'IC细分标签', '工艺节点', 'DOI', '题录链接',
     '阅读状态', '收藏', '个人笔记', 'IEEE 文档号', '题录标识',
     'IEEE 链接', '卷号', '期次', '出版物编号', '期编号', 'IEEE 日期原文',
+    '议程编号', '候选第一作者单位（待核）', '候选依据', '候选来源',
   ]
   const lines = [headers.map(csvCell).join(',')]
   for (let i = 0; i < papers.length; i++) {
@@ -2230,7 +2260,7 @@ export function toCSV(papers, userStore) {
     lines.push([
       p.venue,
       p.year,
-      p.section === 'tutorial' ? 'Tutorial' : '年度主卷',
+      p.isAgenda ? '会议议程' : p.section === 'tutorial' ? 'Tutorial' : '年度主卷',
       p.vol_type || '',
       p.doc_type,
       p.is_ea ? 'Yes' : 'No',
@@ -2255,6 +2285,10 @@ export function toCSV(papers, userStore) {
       p.publication_number,
       p.is_number,
       p.publication_date,
+      p.agendaSlot,
+      p.candidateAff?.name || '',
+      p.candidateAff?.basis || '',
+      p.candidateAff?.url || '',
     ].map(csvCell).join(','))
   }
   return '\uFEFF' + lines.join('\r\n')
@@ -2362,7 +2396,7 @@ function getBibVenueInfo(venue, year) {
 
 export function paperToBibTeX(paper, usedKeys) {
   const info = getBibVenueInfo(paper.venue, paper.year)
-  const entryType = info.isJournal ? 'article' : 'inproceedings'
+  const entryType = paper.isAgenda ? 'misc' : info.isJournal ? 'article' : 'inproceedings'
   const key = makeBibKey(paper, usedKeys)
   const authorStr = paper.authorList.length
     ? paper.authorList.map(escapeBibTeX).join(' and ')
@@ -2370,7 +2404,9 @@ export function paperToBibTeX(paper, usedKeys) {
   const fields = []
   if (authorStr) fields.push(`  author    = {${authorStr}}`)
   fields.push(`  title     = {{${escapeBibTitle(paper.title)}}}`)
-  if (info.isJournal) {
+  if (paper.isAgenda) {
+    fields.push(`  howpublished = {${escapeBibTeX(paper.venue + ' conference program, ' + paper.agendaSlot)}}`)
+  } else if (info.isJournal) {
     fields.push(`  journal   = {${escapeBibTeX(info.bib)}}`)
   } else {
     fields.push(`  booktitle = {${escapeBibTeX(info.bib)}}`)
@@ -2383,6 +2419,7 @@ export function paperToBibTeX(paper, usedKeys) {
   if (paper.hasDoi) fields.push(`  doi       = {${paper.doi}}`)
   fields.push(`  url       = {${paper.ieeeUrl || paper.doiUrl}}`)
   const notes = []
+  if (paper.isAgenda) notes.push(paper.doc_type)
   if (paper.section === 'tutorial') notes.push(paper.vol_type || 'Tutorial / Short Course')
   if (paper.is_ea) notes.push('Early Access')
   if (notes.length) fields.push(`  note      = {${escapeBibTeX(notes.join('; '))}}`)
@@ -2410,6 +2447,10 @@ export function toIEEECitation(paper) {
   const au = formatIEEEAuthors(paper.authorList)
   if (au) parts.push(`${au},`)
   parts.push(`"${formatCitationTitle(paper.title)},"`)
+  if (paper.isAgenda) {
+    parts.push(`${paper.venue} ${paper.year}, conference program, ${paper.agendaSlot} (${paper.doc_type}). [Online]. Available: ${paper.doiUrl}`)
+    return parts.join(' ')
+  }
   const info = getBibVenueInfo(paper.venue, paper.year)
   parts.push(info.ieee)
   if (paper.is_ea) parts.push('Early Access,')
@@ -2454,6 +2495,8 @@ export function toJSON(papers, userStore) {
       isNumber: p.is_number,
       publicationDate: p.publication_date,
       doiUrl: p.doiUrl,
+      ...(p.isAgenda && { agendaSlot: p.agendaSlot, agendaUrl: p.doiUrl }),
+      ...(p.candidateAff && { candidateAffiliation: { ...p.candidateAff, confirmed: false } }),
     }
     if (userStore) {
       const bm = Boolean(userStore.bookmarks && userStore.bookmarks[p.doi])
@@ -2464,7 +2507,7 @@ export function toJSON(papers, userStore) {
     return entry
   })
   return JSON.stringify({
-    schemaVersion: '2.1',
+    schemaVersion: '2.2',
     exportedAt: new Date().toISOString(),
     count: items.length,
     papers: items,
@@ -2593,6 +2636,7 @@ export function countActiveFilters(filters, totalVenues = 15) {
   if (filters.venues.length > 0 && filters.venues.length < totalVenues) n += filters.venues.length
   if (filters.yearRange[0] > 2000 || filters.yearRange[1] < 2026) n++
   if (!filters.hideNonTech) n++
+  if (filters.recordScope && filters.recordScope !== 'all') n++
   if (filters.tutorialOnly) n++
   if (filters.eaOnly) n++
   if (filters.volTypes.length > 0) n += filters.volTypes.length

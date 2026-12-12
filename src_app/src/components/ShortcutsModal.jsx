@@ -129,8 +129,8 @@ export function ShortcutsModal({ open, onClose, onRunExampleQuery, manifest }) {
                 <p className="ex-modal-corpus-line">
                   {manifest.meta.yearMin}–{manifest.meta.yearMax} 年共收录{' '}
                   {manifest.venues?.length || 0} 个会议和期刊的{' '}
-                  {manifest.meta.total.toLocaleString()} 条题录。默认隐藏{' '}
-                  {(manifest.meta.total - manifest.meta.technicalTotal).toLocaleString()} 条非技术及重复题录。
+                  {manifest.meta.total.toLocaleString()} 条记录，含 {manifest.meta.agendaTotal} 条会议议程。默认隐藏{' '}
+                  {(manifest.meta.publicationTotal - manifest.meta.technicalTotal).toLocaleString()} 条非技术及重复题录。会议议程不计入出版统计。
                 </p>
                 <p className="ex-modal-corpus-mono tnum">
                   {(manifest.venues || [])

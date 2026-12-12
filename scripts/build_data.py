@@ -149,7 +149,7 @@ VENUE_SPECS = (
         "aliases": ["a-sscc", "asscc"],
         "omittedYears": [],
         "priority": 9,
-        "note": "2005 年首届；2026 届论文集待上线 IEEE Xplore",
+        "note": "2005 年首届。2026 年仅收录官方口头报告议程，待正式出版。",
     },
     # --- Journals ---
     {
@@ -1461,7 +1461,12 @@ def load_canonical_records(
                 if r["venue"] != venue or (arnumber and arnumber in seen_articles):
                     raise ValueError(f"Wrong venue or duplicate article {arnumber} in {path.name}:{line_no}")
                 url = r.get("url", "")
-                if arnumber:
+                if section == "agenda":
+                    if (not doi.startswith(f"agenda:{venue.lower()}:{year}:") or not r.get("agenda_slot")
+                            or not url.startswith("https://") or arnumber or pages or is_ea
+                            or any(r.get(k) for k in ("volume","issue","publication_number","is_number","publication_date"))):
+                        raise ValueError(f"Invalid programme entry in {path.name}:{line_no}")
+                elif arnumber:
                     seen_articles.add(arnumber)
                     if not arnumber.isdigit() or not (doi.startswith("10.") or doi == "ieee:" + arnumber):
                         raise ValueError(f"Invalid IEEE article number in {path.name}:{line_no}")
@@ -1526,13 +1531,15 @@ def load_canonical_records(
                     "publication": publication,
                     "related": r.get("related"),
                     "sourceUrl": url if not arnumber else "",
+                    "agendaSlot": r.get("agenda_slot"),
+                    "candidateAff": r.get("candidate_aff"),
                 })
 
     if not records:
         raise RuntimeError(f"No canonical JSONL files found in {input_dir}")
 
     # Deterministic order: year desc, venue registry rank, section (annual before tutorial), original index
-    sec_rank = {"annual": 0, "tutorial": 1}
+    sec_rank = {"annual": 0, "tutorial": 1, "agenda": 2}
     indexed = list(enumerate(records))
     indexed.sort(
         key=lambda pair: (
@@ -1740,9 +1747,10 @@ def build_and_write_shards(
         annual_c = sum(1 for r in v_rows if r["section"] == "annual")
         tut_c = sum(1 for r in v_rows if r["section"] == "tutorial")
         ea_c = sum(r["is_ea"] for r in v_rows)
-        tech_c = sum(1 for r in v_rows if r["doc_type"] not in NON_TECHNICAL_DOC_TYPES)
+        tech_c = sum(1 for r in v_rows if r["section"] != "agenda" and r["doc_type"] not in NON_TECHNICAL_DOC_TYPES)
         by_venue_meta[code] = {
             "annual": annual_c,
+            "agenda": len(v_rows) - annual_c - tut_c,
             "tutorial": tut_c,
             "total": len(v_rows),
             "earlyAccess": ea_c,
@@ -1764,7 +1772,7 @@ def build_and_write_shards(
         })
 
     manifest = {
-        "schemaVersion": "2.1",
+        "schemaVersion": "2.2",
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "fields": [
             "v", "y", "s", "vt", "dt", "pg", "ea",
@@ -1773,6 +1781,8 @@ def build_and_write_shards(
         "publicationFields": ["volume", "issue", "publication_number", "is_number", "publication_date"],
         "related": {r["doi"]: r["related"] for r in records if r["related"]},
         "externalRecords": {r["doi"]: r["sourceUrl"] for r in records if r["sourceUrl"]},
+        "agendaSlots": {r["doi"]: r["agendaSlot"] for r in records if r["agendaSlot"]},
+        "candidateAffiliations": {r["doi"]: r["candidateAff"] for r in records if r["candidateAff"]},
         "venueMeta": venue_meta_out,
         "venues": venues,
         "sections": sections,
@@ -1786,7 +1796,9 @@ def build_and_write_shards(
             "annualTotal": sum(1 for r in records if r["section"] == "annual"),
             "tutorialTotal": sum(1 for r in records if r["section"] == "tutorial"),
             "earlyAccessTotal": sum(r["is_ea"] for r in records),
-            "technicalTotal": sum(1 for r in records if r["doc_type"] not in NON_TECHNICAL_DOC_TYPES),
+            "technicalTotal": sum(v["technical"] for v in by_venue_meta.values()),
+            "agendaTotal": sum(v["agenda"] for v in by_venue_meta.values()),
+            "publicationTotal": sum(v["annual"] + v["tutorial"] for v in by_venue_meta.values()),
             "yearMin": YEAR_MIN,
             "yearMax": YEAR_MAX,
             "yearBase": YEAR_MIN,
@@ -1812,7 +1824,7 @@ def generate_audit(records: List[dict], manifest: dict, shard_summary: List[Tupl
     lines.append("=== IEEE IC & Microwave Paper Index Audit ===")
     m = manifest["meta"]
     lines.append(
-        f"Total records: {m['total']:,} | Technical: {m['technicalTotal']:,} | "
+        f"Total records: {m['total']:,} | Programme: {m['agendaTotal']:,} | Technical: {m['technicalTotal']:,} | "
         f"Tutorials: {m['tutorialTotal']:,} | Early Access: {m['earlyAccessTotal']:,}"
     )
     lines.append(f"Venues ({len(manifest['venues'])}): {', '.join(manifest['venues'])}")
@@ -1826,7 +1838,7 @@ def generate_audit(records: List[dict], manifest: dict, shard_summary: List[Tupl
     for r in records:
         if r["topic"] == "其他/待归类":
             by_v_other[r["venue"]] += 1
-        if r["doc_type"] not in NON_TECHNICAL_DOC_TYPES:
+        if r["section"] != "agenda" and r["doc_type"] not in NON_TECHNICAL_DOC_TYPES:
             by_v_tech[r["venue"]] += 1
             if r["norm_aff"] in ("未获取", "无署名（编辑部）", ""):
                 by_v_noaff[r["venue"]] += 1

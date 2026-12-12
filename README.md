@@ -2,13 +2,22 @@
 
 **[在线检索](https://orangeo2.github.io/ic-paper-index/)** · [下载离线版](https://github.com/OrangeO2/ic-paper-index/archive/refs/heads/main.zip)
 
-截至 2026 年 12 月 12 日，本站收录 2000–2026 年 **72,930 条**公开题录，涵盖 8 个会议来源的 23,772 条记录和 7 个期刊来源的 49,158 条记录。默认显示 **71,433 条**，包括 302 条教程与短课、17 条主旨报告和 802 条在线优先出版记录。取消“隐藏非技术与重复项”可查看其余 1,497 条。
+截至 2026 年 12 月 12 日，本站可检索 **73,084 条记录**，包括 72,930 条出版题录和 154 条会议议程。默认检索 **71,587 条**，其中 71,433 条为技术论文、综述、主旨报告和短课，另有 154 条会议议程。取消“隐藏非技术与重复项”可查看其余 1,497 条出版记录。
 
-A searchable, offline index of 72,930 bibliographic records from 15 IEEE conference and journal collections. Download the repository, extract it and open `index.html` to search locally.
+A searchable, offline index of 72,930 publication records and 154 conference program entries from 15 IEEE conference and journal collections. Download the repository, extract it and open `index.html` to search locally.
 
-## 收录范围
+## 会议议程与候选单位
 
-| 来源 | 年份 | 全部题录 | 默认显示 | 默认显示的短课 | 默认显示的在线优先 | 默认显示中缺单位 | 本次新增 |
+在检索栏下方选择“含会议议程”“仅出版题录”或“仅会议议程”。论文页的年度图按检索命中的记录计数。统计页只计算出版题录，排除全部议程记录。
+
+- [A-SSCC 2026 官方议程](https://www.a-sscc2026.org/oral-sessions)有 35 场共 149 项口头报告。输入 `venue:A-SSCC year:2026` 即可查找。场次、稿件号、题名、作者和首位作者单位取自当届议程，状态为“官方议程，待正式出版”。
+- 另有 [VLSI-C 2006](https://archive.vlsisymposium.org/06web/circuits/pdf/06-program-C.pdf) 的 14.5、23.5，[VLSI-T 2009](https://archive.vlsisymposium.org/09web/technology/technical.html) 的 12A-3 及 [CICC 2017](https://ieee-cicc.org/wp-content/uploads/2015/07/2017-CICC-Educational-Sessions-Full-Program.pdf) 的 ES1-3、ES2-3。它们分别标为仅见议程的报告或教程。
+- 议程条目可收藏、添加笔记和导出。引用保留场次及议程网址，BibTeX 使用 `@misc`。议程稿件号与 IEEE 文档号分开，未确认的 DOI、文档号和页码均留空。
+- 9 条出版题录有候选第一作者单位，列表和详情均标注待核。详情提供依据和来源。CSV 和 JSON 将候选单位单列。候选值不参与正式单位筛选或机构排行。
+
+## 出版题录范围
+
+| 来源 | 出版年份 | 出版题录 | 默认出版统计 | 短课 | 在线优先 | 单位待核 | 本次新增出版题录 |
 |---|---|---:|---:|---:|---:|---:|---:|
 | ISSCC | 2000–2026 | 6,021 | 6,020 | 234 | 0 | 0 | 5 |
 | CICC | 2000–2026 | 3,591 | 3,583 | 68 | 0 | 0 | 2 |
@@ -33,7 +42,7 @@ A searchable, offline index of 72,930 bibliographic records from 15 IEEE confere
 
 ## 检索与统计
 
-顶部的论文、统计和收藏共用同一批题录。搜索框支持括号、隐式 AND、OR、NOT、排除词、引号短语、词尾通配及正则表达式。按 `?` 查看快捷键与查询样例。
+搜索框支持括号、隐式 AND、OR、NOT、排除词、引号短语、词尾通配及正则表达式。按 `?` 查看快捷键与查询样例。
 
 | 检索式 | 范围 |
 |---|---|
@@ -53,17 +62,17 @@ A searchable, offline index of 72,930 bibliographic records from 15 IEEE confere
 
 ## 2026 年 12 月校订
 
-本次校订保留已有 72,900 个索引标识，另收 30 条。新增 5 条 ISSCC 课程、1 篇 [VLSI-T 2011 论文](https://graphsearch.epfl.ch/en/publication/1c41b5c8-9ff7-4a23-8ca3-d5a333f5aa16)、2 条 CICC 题录、2 篇 MWCL 历史论文、12 条期刊在线优先记录、6 条社论与 2 条纪念文章。正式卷目录、出版登记和当届议程分开核对。
+出版题录保留已有 72,900 个索引标识，另收 30 条。新增 5 条 ISSCC 课程、1 篇 [VLSI-T 2011 论文](https://graphsearch.epfl.ch/en/publication/1c41b5c8-9ff7-4a23-8ca3-d5a333f5aa16)、2 条 CICC 题录、2 篇 MWCL 历史论文、12 条期刊在线优先记录、6 条社论与 2 条纪念文章。正式卷目录、出版登记和当届议程分开核对。
 
 校正了题名错配、单位和指数缺失、部分作者次序及 8,120 个误用 DOI 尾号的内部 IEEE 文档号。例见 [JSSC 蓝牙收发机](https://doi.org/10.1109/JSSC.2004.824703)、[TMTT 2010 年正式卷期](https://jglobal.jst.go.jp/detail?JGLOBAL_ID=201002223005285064)和 [CICC 2014 课程介绍](https://www.youtube.com/watch?v=8AJnuG79B6w)。
 
-**统计口径**　全量按出版标识计数。VLSI 2021 的两组联合场次、CICC 同题跨年重收、两组同卷同页同署名题录及一组已有正式版的在线优先记录，默认各计一次。其他同题且卷页不同的记录保留原始信息。关注声明、撤稿通知、已撤稿原文等分别标注。全部 806 条在线优先记录中，4 条按文献类型或出版关系不在默认结果中。
+**统计口径**　出版题录按出版标识计数。VLSI 2021 的两组联合场次、CICC 同题跨年重收、两组同卷同页同署名题录及一组已有正式版的在线优先记录，默认各计一次。其他同题且卷页不同的记录保留原始信息。关注声明、撤稿通知、已撤稿原文等分别标注。全部 806 条在线优先记录中，4 条按文献类型或出版关系不在默认结果中。
 
-**标识与来源**　71,799 条有 DOI，1,128 条以 IEEE 文档号标识，另有 3 条以 EPFL 或 OpenAlex 馆藏标识定位。无 DOI 条目导出时将 DOI 留空，并提供题录链接。校订依据包括 IEEE Xplore、[Crossref](https://www.crossref.org/)、[OpenAlex](https://openalex.org/)、[DBLP](https://dblp.org/)、会议原始目录及作者机构书目。
+**标识与来源**　出版题录中 71,799 条有 DOI，1,128 条以 IEEE 文档号标识，另有 3 条以 EPFL 或 OpenAlex 馆藏标识定位。无 DOI 条目导出时将 DOI 留空，并提供题录链接。校订依据包括 IEEE Xplore、[Crossref](https://www.crossref.org/)、[OpenAlex](https://openalex.org/)、[DBLP](https://dblp.org/)、会议原始目录及作者机构书目。
 
 ## 局限
 
-[A-SSCC 2026](https://www.a-sscc2026.org/oral-sessions) 目前仅核到议程，另有 5 项较早会议议程未在相应出版目录中找到。它们未计入题录。在线优先记录会随正式编卷更新。默认结果有 10 条首位作者单位尚未确证，相关线索仅供查阅。部分历史题录的出版来源存在差异，详情页保留相应说明。主题和工艺标签以题名为主要依据，属于检索辅助信息。
+会议议程中的场次、题名或署名可能与最终出版记录不同，暂不能用于证明论文已发表。在线优先记录会随正式编卷更新。默认出版统计中的 10 条首位作者单位尚未确证，其中 9 条有间接证据，另 1 条没有可靠候选。部分历史题录的出版来源存在差异，详情页保留相应说明。主题和工艺标签以题名为主要依据，属于检索辅助信息。
 
 ## 离线使用和构建
 

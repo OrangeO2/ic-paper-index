@@ -264,6 +264,8 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
 
     const metaLine = (
       <span>
+        {paper.isAgenda && <strong className="ex-status-text">{paper.doc_type} · {paper.agendaSlot} · </strong>}
+        {paper.candidateAff && <span title={paper.candidateAff.basis}>候选单位（待核）{paper.candidateAff.name} · </span>}
         {authorPreview && (
           <>
             <HighlightText text={authorPreview} parsedQuery={parsedQuery} field="authors" />
@@ -283,7 +285,7 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
           <span> · {formatVolTypeLabel(paper.vol_type) || '会议短课'}</span>
         )}
         {paper.is_ea && <span> · Early Access</span>}
-        {!paper.is_tech && <span> · {formatDocTypeLabel(paper.doc_type)}</span>}
+        {!paper.is_tech && !paper.isAgenda && <span> · {formatDocTypeLabel(paper.doc_type)}</span>}
         {paper.topicShort && <span> · {paper.topicShort}</span>}
         {status !== 'unread' && (
           <span className="ex-status-text"> · {STATUS_LABELS[status]}</span>
@@ -337,7 +339,9 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
                 </button>
               ) : null}
               <span style={{ color: '#6B7280', fontSize: 12 }}>
-                {paper.aff_display ? (
+                {paper.candidateAff ? (
+                  <span>候选单位（待核）{paper.candidateAff.name} · {paper.candidateAff.basis}</span>
+                ) : paper.aff_display ? (
                   <HighlightText text={paper.aff_display} parsedQuery={parsedQuery} field="aff" />
                 ) : (
                   '—'
@@ -386,7 +390,7 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
 
         <div className="ex-inline-actions">
           <span className="ex-mono-meta" style={{ fontSize: 11.5, color: '#4B5563' }}>
-            {paper.isIeeeDocId ? `IEEE 文档号 ${paper.arnumber}` : paper.hasDoi ? `DOI ${paper.doi}` : paper.doi}
+            {paper.isAgenda ? `议程编号 ${paper.agendaSlot}` : paper.isIeeeDocId ? `IEEE 文档号 ${paper.arnumber}` : paper.hasDoi ? `DOI ${paper.doi}` : paper.doi}
           </span>
           {paper.doi && (
             <button
@@ -394,7 +398,7 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
               className="ex-btn-sm"
               onClick={(e) => { e.stopPropagation(); onCopyDOI(paper) }}
             >
-              {paper.hasDoi ? '复制 DOI' : paper.isIeeeDocId ? '复制 IEEE 链接' : '复制题录链接'}
+              {paper.isAgenda ? '复制议程链接' : paper.hasDoi ? '复制 DOI' : paper.isIeeeDocId ? '复制 IEEE 链接' : '复制题录链接'}
             </button>
           )}
           <button

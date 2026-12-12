@@ -19,7 +19,7 @@ function injectExternalPapersManifest() {
     enforce: 'post',
     transformIndexHtml(html) {
       const marker = '<!--__PAPERS_MANIFEST_SCRIPT__-->'
-      const tag = '<script src="./data/manifest.js"></script>'
+      const tag = '<script src="./data/manifest.js?v=2.2"></script>'
       const cleaned = html.replace(marker, '').replace(tag, '')
       const scriptIdx = cleaned.indexOf('<script')
       if (scriptIdx >= 0) {

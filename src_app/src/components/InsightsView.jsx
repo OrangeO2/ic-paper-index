@@ -57,7 +57,7 @@ export function InsightsView({
   const recent3Pct = total > 0 ? `${((recent3Count / total) * 100).toFixed(1)}%` : '0%'
   const topAff = analytics.topNormAffs[0]
 
-  const corpusTotal = db?.meta?.total || baseTotal
+  const corpusTotal = db?.meta?.publicationTotal || baseTotal
   const corpusTech = db?.meta?.technicalTotal || baseTotal
   const nonTechTotal = Math.max(0, corpusTotal - corpusTech)
 
@@ -227,17 +227,13 @@ export function InsightsView({
             ? `当前筛选结果（${filters.yearRange[0]}–${filters.yearRange[1]}）`
             : `论文统计概览（${filters.yearRange[0]}–${filters.yearRange[1]}）`
         }
-        description={
-          filters.hideNonTech
-            ? `默认隐藏 ${nonTechTotal.toLocaleString()} 条非技术及重复题录。论文页可切换到全部 ${corpusTotal.toLocaleString()} 条。`
-            : `全库共 ${corpusTotal.toLocaleString()} 条记录，含 ${nonTechTotal.toLocaleString()} 条非技术及重复题录。`
-        }
+        description={`仅统计出版题录，当前筛选另有 ${analytics.excludedAgenda} 条会议议程。候选单位不计入机构排行。${filters.hideNonTech ? `已隐藏 ${nonTechTotal.toLocaleString()} 条非技术及重复题录。` : ''}`}
         resultBadge=""
         metricValue={total.toLocaleString()}
         metricLabel={
           filters.hideNonTech
             ? `占技术论文总数的 ${sharePct.toFixed(1)}%（共 ${baseTotal.toLocaleString()} 篇）`
-            : `占全部记录的 ${sharePct.toFixed(1)}%（共 ${baseTotal.toLocaleString()} 条）`
+            : `占全部出版题录的 ${sharePct.toFixed(1)}%（共 ${baseTotal.toLocaleString()} 条）`
         }
         showProgressBar={true}
         progressValue={Number(sharePct.toFixed(1))}

@@ -339,8 +339,9 @@ export default function App() {
 
   const analytics = useMemo(() => {
     if (!db) return null
-    return computeAnalytics(queryResult.rows, db)
-  }, [queryResult.rows, db])
+    // The list charts describe search hits. The statistics tab counts publications only.
+    return computeAnalytics(queryResult.rows, db, { includeAgenda: filters.tab !== 'insights' })
+  }, [queryResult.rows, db, filters.tab])
 
   const savedStats = useMemo(() => getSavedStats(userStore), [userStore])
   const activeFilterCount = useMemo(
@@ -348,16 +349,15 @@ export default function App() {
     [filters, allVenues.length]
   )
 
-  const baseTotal = useMemo(() => {
-    if (isLoadingShards || incomplete) {
-      return filters.hideNonTech
-        ? allRows.reduce((acc, r) => acc + (r.is_tech ? 1 : 0), 0)
-        : allRows.length
+  const publishedTotal = useMemo(() => {
+    if (isLoadingShards || incomplete || !db) {
+      return allRows.filter((r) => !r.isAgenda && (!filters.hideNonTech || r.is_tech)).length
     }
-    return filters.hideNonTech
-      ? (db?.meta?.technicalTotal ?? allRows.length)
-      : (db?.meta?.total ?? allRows.length)
+    return filters.hideNonTech ? db.meta.technicalTotal : db.meta.publicationTotal
   }, [isLoadingShards, incomplete, filters.hideNonTech, allRows, db])
+  const agendaTotal = useMemo(() => allRows.filter((r) => r.isAgenda).length, [allRows])
+  const baseTotal = filters.recordScope === 'agenda' ? agendaTotal
+    : filters.recordScope === 'published' ? publishedTotal : publishedTotal + agendaTotal
 
   // Keep drawer index in sync with current sortedRows
   const drawerIndex = useMemo(() => {
@@ -374,7 +374,9 @@ export default function App() {
   // Expose lightweight read-only diagnostic handle for QA & verification
   useEffect(() => {
     window.__EXPLORER_DIAG__ = {
-      version: '2.1.0',
+      version: '2.2.0',
+      recordScope: filters.recordScope,
+      agendaCount: queryResult.facets?.agendaCount || 0,
       corpusTotal: allRows.length,
       filteredCount: sortedRows.length,
       hydrateMs,
@@ -785,7 +787,7 @@ export default function App() {
       for (const p of targets) nextBm[p.doi] = true
       return { ...prev, bookmarks: nextBm }
     })
-    showToast(`已批量收藏 ${targets.length} 篇论文`)
+    showToast(`已批量收藏 ${targets.length} 条记录`)
   }, [allRows, selectedIds, showToast])
 
   /* ---------- Global Keyboard Shortcuts ---------- */
@@ -872,7 +874,9 @@ export default function App() {
   const facets = queryResult.facets
 
   const heroStats = useMemo(() => {
-    const mv = facets?.matchedVenueCounts || {}
+    const stats = filters.tab === 'insights'
+    const mv = (stats ? analytics?.byVenue : facets?.matchedVenueCounts) || {}
+    const withAgenda = !stats && facets?.agendaCount > 0
     let confTotal = 0
     let jourTotal = 0
     let activeVenuesCount = 0
@@ -887,14 +891,14 @@ export default function App() {
     const primaryLabel =
       filters.tab === 'saved'
         ? hasFilter ? '筛选结果' : '已收藏'
-        : hasFilter ? '筛选结果' : '全部论文'
+        : hasFilter ? '筛选结果' : withAgenda ? '全部记录' : '全部论文'
     return [
-      { value: sortedRows.length, label: primaryLabel },
-      { value: confTotal, label: '会议论文' },
+      { value: stats ? analytics?.total || 0 : sortedRows.length, label: primaryLabel },
+      { value: confTotal, label: withAgenda ? '会议记录' : '会议论文' },
       { value: jourTotal, label: '期刊论文' },
       { value: activeVenuesCount, label: '命中刊物' },
     ]
-  }, [sortedRows.length, facets, venueMetaList, filters.tab, activeFilterCount])
+  }, [sortedRows.length, facets, analytics, venueMetaList, filters.tab, activeFilterCount])
 
   const dockItems = useMemo(
     () => [
@@ -914,8 +918,8 @@ export default function App() {
   const downloadItems = useMemo(() => {
     const countLabel =
       selectedIds.size > 0
-        ? `已勾选 ${selectedIds.size} 篇`
-        : `${sortedRows.length.toLocaleString()} 篇`
+        ? `已勾选 ${selectedIds.size} 条`
+        : `${sortedRows.length.toLocaleString()} 条`
     return [
       {
         id: 'csv',
@@ -1090,6 +1094,13 @@ export default function App() {
         key: 'yr',
         label: `年份: ${filters.yearRange[0]}–${filters.yearRange[1]}`,
         onRemove: () => setFilters((p) => ({ ...p, yearRange: [2000, 2026] })),
+      })
+    }
+    if (filters.recordScope !== 'all') {
+      chips.push({
+        key: 'recordScope',
+        label: filters.recordScope === 'agenda' ? '仅会议议程' : '仅出版题录',
+        onRemove: () => setFilters((p) => ({ ...p, recordScope: 'all' })),
       })
     }
     if (!filters.hideNonTech) {
@@ -1382,7 +1393,7 @@ export default function App() {
               <InsightsView
                 analytics={analytics}
                 brushByVenueYear={facets.brushByVenueYear}
-                baseTotal={baseTotal}
+                baseTotal={publishedTotal}
                 db={db}
                 filters={filters}
                 onChangeYearRange={handleChangeYearRange}
@@ -1549,6 +1560,24 @@ export default function App() {
                   </div>
 
                   <div className="ex-toolbar-right">
+                    <select
+                      className="ex-sort-select"
+                      aria-label="收录范围"
+                      data-testid="record-scope"
+                      value={filters.recordScope}
+                      onChange={(e) => {
+                        const recordScope = e.target.value
+                        setFilters((p) => ({
+                          ...p, recordScope,
+                          ...(recordScope === 'agenda' ? { tutorialOnly: false, eaOnly: false, volTypes: [] } : {}),
+                          ...(recordScope !== 'all' ? { docTypes: [] } : {}),
+                        }))
+                      }}
+                    >
+                      <option value="all">含会议议程</option>
+                      <option value="published">仅出版题录</option>
+                      <option value="agenda">仅会议议程</option>
+                    </select>
                     <button
                       type="button"
                       className={`ex-toggle-btn ${filters.hideNonTech ? 'is-on' : ''}`}
@@ -1572,7 +1601,7 @@ export default function App() {
                           return {
                             ...p,
                             tutorialOnly: nextOn,
-                            ...(nextOn ? { eaOnly: false } : { volTypes: [] }),
+                            ...(nextOn ? { eaOnly: false, recordScope: p.recordScope === 'agenda' ? 'all' : p.recordScope } : { volTypes: [] }),
                           }
                         })
                       }
@@ -1593,7 +1622,7 @@ export default function App() {
                           return {
                             ...p,
                             eaOnly: nextOn,
-                            ...(nextOn ? { tutorialOnly: false, volTypes: [] } : null),
+                            ...(nextOn ? { tutorialOnly: false, volTypes: [], recordScope: p.recordScope === 'agenda' ? 'all' : p.recordScope } : null),
                           }
                         })
                       }
@@ -1684,7 +1713,7 @@ export default function App() {
                 {filters.tutorialOnly && (
                   <div className="ex-short-courses-bar" data-testid="short-courses-bar">
                     <span className="ex-short-courses-lbl tnum">
-                      专题讲座与短课（共 {facets.tutorialCount} 篇）：
+                      专题讲座与短课（共 {facets.tutorialCount} 条）：
                     </span>
                     {tutorialVolItems.length > 0 && (
                       <CMSFilterTabs
@@ -1961,7 +1990,7 @@ export default function App() {
                     <div className="ex-strip-body">
                       <div className="ex-strip-pane" data-dakota-id="3048">
                         <div className="ex-pane-head">
-                          <span className="ex-pane-label">2000–2026 年度发文量</span>
+                          <span className="ex-pane-label">2000–2026 各年命中记录</span>
                           <span className="ex-pane-sub">
                             {filters.yearRange[0]}–{filters.yearRange[1]}
                           </span>
@@ -1980,7 +2009,7 @@ export default function App() {
                               height={152}
                               navHeight={44}
                               accent="#2563EB"
-                              unit="篇"
+                              unit="条"
                               showCicc2016Marker={true}
                               cicc2016Note="2016 年 CICC 未举办"
                               showAxis={true}
@@ -2009,7 +2038,7 @@ export default function App() {
                           <ErrorBoundary label="BarChartDiagram #2861">
                             <BarChartDiagram
                               data={stripBarData}
-                              series={[{ key: 'value', label: '论文数', color: '#18181B' }]}
+                              series={[{ key: 'value', label: '记录数', color: '#18181B' }]}
                               orientation="horizontal"
                               rowHeight={28}
                               labelWidth={112}
@@ -2019,7 +2048,7 @@ export default function App() {
                               showTooltip={true}
                               showLegend={false}
                               barRadius={4}
-                              unit="篇"
+                              unit="条"
                               activeLabel={
                                 stripChartDim === 'topic'
                                   ? filters.topics.map((t) => TOPIC_META[t]?.short || t)
@@ -2071,7 +2100,7 @@ export default function App() {
               {selectedIds.size > 0 && (
                 <div className="ex-batch-bar" data-testid="batch-bar">
                   <span className="tnum">
-                    已勾选 <strong>{selectedIds.size}</strong> 篇论文，含筛选后隐藏的勾选项
+                    已勾选 <strong>{selectedIds.size}</strong> 条记录，含筛选后隐藏的勾选项
                   </span>
                   <div className="ex-batch-ops">
                     <button type="button" className="ex-btn-sm" onClick={handleBatchBookmark}>
@@ -2106,29 +2135,36 @@ export default function App() {
                     </span>
                   )}
                   <span className="ex-results-count" data-testid="results-count">
-                    {filters.tab === 'explore' ? (
+                    {facets.agendaCount > 0 ? (
+                      <>
+                        共 <strong>{sortedRows.length.toLocaleString()}</strong> 条
+                        <span className="ex-count-mono" data-testid="agenda-count">
+                          {' '}（出版题录 {(sortedRows.length - facets.agendaCount).toLocaleString()} · 会议议程 {facets.agendaCount}）
+                        </span>
+                      </>
+                    ) : filters.tab === 'explore' ? (
                       sortedRows.length < baseTotal ? (
                         <>
-                          筛选出 <strong>{sortedRows.length.toLocaleString()}</strong> 篇
+                          筛选出 <strong>{sortedRows.length.toLocaleString()}</strong> 条
                           <span style={{ color: '#6B7280', marginLeft: 4, fontSize: 12 }}>
-                            （共 {baseTotal.toLocaleString()} 篇{!filters.hideNonTech ? '，含非技术与重复项' : ''}）
+                            （共 {baseTotal.toLocaleString()} 条{!filters.hideNonTech ? '，含非技术与重复项' : ''}）
                           </span>
                         </>
                       ) : !filters.hideNonTech ? (
                         <>
-                          共 <strong>{sortedRows.length.toLocaleString()}</strong> 篇
+                          共 <strong>{sortedRows.length.toLocaleString()}</strong> 条
                           <span style={{ color: '#6B7280', marginLeft: 4, fontSize: 12 }}>
                             （含非技术与重复项）
                           </span>
                         </>
                       ) : (
                         <>
-                          共 <strong>{sortedRows.length.toLocaleString()}</strong> 篇
+                          共 <strong>{sortedRows.length.toLocaleString()}</strong> 条
                         </>
                       )
                     ) : (
                       <>
-                        共 <strong>{sortedRows.length.toLocaleString()}</strong> 篇
+                        共 <strong>{sortedRows.length.toLocaleString()}</strong> 条
                       </>
                     )}
                   </span>

@@ -215,11 +215,11 @@ export function DetailDrawer({
           {/* Unmasked Plaintext DOI / IEEE Xplore Document ID Copy Field (#1821) */}
           <div className="ex-drawer-sec">
             <div className="ex-drawer-sec-lbl">
-              <span>{paper.hasDoi ? 'DOI' : paper.isIeeeDocId ? 'IEEE Xplore 链接（未收录 DOI）' : '公开题录链接（未收录 DOI）'}</span>
+              <span>{paper.isAgenda ? '会议官方议程' : paper.hasDoi ? 'DOI' : paper.isIeeeDocId ? 'IEEE Xplore 链接（未收录 DOI）' : '公开题录链接（未收录 DOI）'}</span>
             </div>
             <CopyField
               value={paper.hasDoi ? paper.doi : paper.doiUrl}
-              label={paper.hasDoi ? 'DOI' : paper.isIeeeDocId ? 'IEEE 链接' : '题录链接'}
+              label={paper.isAgenda ? '议程链接' : paper.hasDoi ? 'DOI' : paper.isIeeeDocId ? 'IEEE 链接' : '题录链接'}
               href={paper.doiUrl || undefined}
               masked={false}
               unmaskedOnly={true}
@@ -232,15 +232,16 @@ export function DetailDrawer({
           </div>
 
           <div className="ex-drawer-sec" data-testid="publication-details">
-            <div className="ex-drawer-sec-lbl">{paper.ieeeUrl ? 'IEEE Xplore 题录' : '出版信息'}</div>
+            <div className="ex-drawer-sec-lbl">{paper.isAgenda ? '议程信息' : paper.ieeeUrl ? 'IEEE Xplore 题录' : '出版信息'}</div>
             <div className="ex-tag-list">
               <a className="ex-ext-link" href={paper.ieeeUrl || paper.doiUrl} target="_blank" rel="noopener noreferrer">
-                {paper.ieeeUrl ? `文档号 ${paper.arnumber}` : '查看馆藏题录'}
+                {paper.isAgenda ? `查看官方议程 · ${paper.agendaSlot}` : paper.ieeeUrl ? `文档号 ${paper.arnumber}` : '查看馆藏题录'}
               </a>
               {paper.publication_number && <span>出版物编号 {paper.publication_number}</span>}
               {paper.is_number && <span>期编号 {paper.is_number}</span>}
             </div>
             {paper.publication_date && <div>出版或会议日期 {paper.publication_date}</div>}
+            {paper.isAgenda && <div>按当届会议议程收录，未计入出版统计。</div>}
             {paper.related && (
               <div>
                 {paper.related.note}{' '}
@@ -296,7 +297,7 @@ export function DetailDrawer({
                 </div>
               )}
               <div style={{ fontSize: 12.5, color: '#4B5563', lineHeight: 1.45 }}>
-                <span style={{ fontSize: 11.5, color: '#6B7280' }}>原文记录：</span>
+                <span style={{ fontSize: 11.5, color: '#6B7280' }}>{paper.isAgenda ? '议程署名' : '原文记录'} · </span>
                 {paper.aff_display ? (
                   <HighlightText text={paper.aff_display} parsedQuery={parsedQuery} field="aff" />
                 ) : (
@@ -305,6 +306,17 @@ export function DetailDrawer({
               </div>
             </div>
           </div>
+
+          {paper.candidateAff && (
+            <div className="ex-drawer-sec" data-testid="candidate-affiliation">
+              <div className="ex-drawer-sec-lbl">候选第一作者单位（待核）</div>
+              <div>{paper.candidateAff.name}</div>
+              <div style={{ fontSize: 12.5, color: '#4B5563', lineHeight: 1.5 }}>
+                {paper.candidateAff.basis} 不计入机构排行。{' '}
+                <a className="ex-ext-link" href={paper.candidateAff.url} target="_blank" rel="noopener noreferrer">查看依据</a>
+              </div>
+            </div>
+          )}
 
           {/* Topic / Subtags / Process */}
           <div className="ex-drawer-sec">
