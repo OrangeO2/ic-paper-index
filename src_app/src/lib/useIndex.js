@@ -71,9 +71,15 @@ export function useIndex(manifest, route, filters, sortBy, sortDir, library, cha
         let payload, bytes
         try {
           if (meta.file?.endsWith('.json')) {
-            const response = await fetch('./' + meta.file + '?v=' + encodeURIComponent(manifest.generatedAt))
+            const response = await fetch('./' + meta.file + '?v=' + encodeURIComponent(manifest.generatedAt), {
+              priority: preferred.has(meta.venue) ? 'high' : 'low',
+            })
             if (!response.ok) throw Error(meta.id)
             bytes = await response.arrayBuffer()
+            if (cancelled) return
+            // Keep input and paint responsive when many cached volumes arrive together.
+            if (globalThis.scheduler?.yield) await globalThis.scheduler.yield()
+            else await new Promise(resolve => setTimeout(resolve, 0))
             payload = JSON.parse(new TextDecoder().decode(bytes))
           } else {
             payload = await loadShardScript(meta)
@@ -92,7 +98,9 @@ export function useIndex(manifest, route, filters, sortBy, sortDir, library, cha
         }, bytes ? [bytes] : [])
       }
     }
-    for (let i = 0; i < 4; i++) load()
+    // Let the browser schedule same-origin HTTP/2 streams. Local scripts still load in small groups.
+    const slots = shards.some(meta => meta.file?.endsWith('.json')) ? shards.length : 4
+    for (let i = 0; i < slots; i++) load()
     return () => {
       cancelled = true
       worker.terminate()
