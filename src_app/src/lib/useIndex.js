@@ -24,15 +24,15 @@ function initialIndex(manifest) {
   }
 }
 
-export function useIndex(manifest, route, filters, sortBy, sortDir, library, chart, drawerKey) {
+export function useIndex(manifest, route, filters, sortBy, sortDir, library, chart, drawerKey, opening) {
   const [state, setState] = useState(() => initialIndex(manifest))
   const [related, setRelated] = useState(null)
   const [error, setError] = useState('')
   const engine = useRef(null)
   const serial = useRef(0)
   const active = useRef(null)
-  const request = useMemo(() => ({ filters, sortBy, sortDir, library, chart }),
-    [filters, sortBy, sortDir, library, chart])
+  const request = useMemo(() => ({ filters, sortBy, sortDir, library, chart, opening }),
+    [filters, sortBy, sortDir, library, chart, opening])
 
   useEffect(() => {
     if (!manifest) return
@@ -51,6 +51,10 @@ export function useIndex(manifest, route, filters, sortBy, sortDir, library, cha
       if (cancelled) return
       if (data.type === 'related') { setRelated(data); return }
       if (data.serial !== serial.current) return
+      if (data.type === 'progress') {
+        setState(prev => ({ ...prev, openingCount: data.total }))
+        return
+      }
       const source = active.current
       const sortedRows = Array.from(data.ids, id => refs[id])
       setState(prev => {

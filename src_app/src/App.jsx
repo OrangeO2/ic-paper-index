@@ -205,11 +205,15 @@ export default function App() {
   const stripExpanded = autoCollapseChart ? showSearchChart : userStore.stripExpanded
   const drawerKey = drawerPaperId?.toLowerCase()
   const wantChart = filters.tab === 'insights' || (filters.tab === 'explore' && stripExpanded)
-  const { db, allRows, hydrateMs, shardsLoaded, shardsTotal, shardErrors, queryResult, sortedRows,
+  const [opening, setOpening] = useState(() => Boolean(window.__ORANGEO2_INTRO__))
+  const { db, allRows, openingCount, hydrateMs, shardsLoaded, shardsTotal, shardErrors, queryResult, sortedRows,
     lastQueryMs, zeroRecoveries, analytics: computed, related, busy, error } =
-    useIndex(manifest, initialRoute, filters, effectiveSortBy, effectiveSortDir, savedStore, wantChart, drawerKey)
+    useIndex(manifest, initialRoute, filters, effectiveSortBy, effectiveSortDir, savedStore, wantChart, drawerKey, opening)
   const isLoadingShards = shardsLoaded < shardsTotal
   const incomplete = shardErrors.length > 0
+  const skipOpening = useCallback(() => setOpening(false), [])
+  const [homePrepared, setHomePrepared] = useState(false)
+  const prepareHome = useCallback(() => setHomePrepared(true), [])
   const analytics = useMemo(() => computed || (db && wantChart ? computeAnalytics([], db) : null), [computed, db, wantChart])
 
   const savedStats = useMemo(() => getSavedStats(userStore), [userStore])
@@ -1059,10 +1063,15 @@ export default function App() {
     )
   }
 
+  // Start indexing right away. Keep expensive widgets out of the first video frame.
+  const showOpening = opening && isLoadingShards && !error && !incomplete
+  const film = <OpeningFilm loading={showOpening} loaded={openingCount ?? allRows.length}
+    total={manifest.meta.total} onSkip={skipOpening} onPrepare={prepareHome} />
+  if (showOpening && !homePrepared) return <div className="ex-app">{film}</div>
+
   return (
     <div className={`ex-app${focusedSearch ? ' is-searching' : ''}`}>
-      <OpeningFilm loading={isLoadingShards && !error && !incomplete}
-        loaded={allRows.length} total={manifest.meta.total} />
+      {film}
       {/* Hidden JSON restore file input */}
       <input
         ref={restoreInputRef}

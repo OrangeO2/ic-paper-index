@@ -11,27 +11,24 @@ html[data-opening] .ex-boot,
   padding: 0;
   overflow: hidden;
   color: transparent;
-  background: radial-gradient(ellipse at 25% 0%, #eee5db, transparent 63%),
-    linear-gradient(160deg, #e5dcd4, #d8cfc5);
+  background: #dfd6cf;
 }
 html:has(.ex-intro[data-leaving=false]) { overflow: hidden; }
 .ex-intro {
   cursor: pointer;
   color: #52483e;
-  font: 500 13px/1.5 var(--font-sans);
+  font: 500 13px/1.5 system-ui, sans-serif;
   -webkit-tap-highlight-color: transparent;
 }
 .ex-intro video {
   display: block;
   position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
+  inset: 0;
+  margin: auto;
   width: min(100%, 154vh, 1480px);
   aspect-ratio: 16 / 9;
   object-fit: contain;
   pointer-events: none;
-  mask-image: radial-gradient(ellipse closest-side, black 86%, transparent 100%);
 }
 .ex-intro-skip {
   position: absolute;
@@ -56,7 +53,7 @@ html:has(.ex-intro[data-leaving=false]) { overflow: hidden; }
   text-align: left;
 }
 .ex-intro-caption > span:nth-child(2) {
-  font: 500 12px var(--font-mono);
+  font: 500 12px ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 .ex-intro-track {
@@ -78,7 +75,7 @@ html:has(.ex-intro[data-leaving=false]) { overflow: hidden; }
 }
 @keyframes ex-intro-out { to { opacity: 0; } }
 @media (max-height: 480px) {
-  .ex-intro video { width: min(100%, 138vh); top: 46%; }
+  .ex-intro video { width: min(100%, 138vh); bottom: 8%; }
   .ex-intro-caption { bottom: 5%; row-gap: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {

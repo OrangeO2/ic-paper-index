@@ -57,7 +57,11 @@ self.onmessage = ({ data }) => {
       hydrateMs += performance.now() - t
     } else errors.push(data.id)
     loaded++
-    if (loaded === 1 || loaded % 5 === 0 || loaded === db.shards.length || data.priority) {
+    // Keep the first results for instant entry. During the film only update the count
+    // until the final query, or until skipping triggers a normal query.
+    if (request?.opening && loaded > 1 && loaded < db.shards.length && !errors.length) {
+      self.postMessage({ type: 'progress', serial: request.serial, total: rows.length })
+    } else if (!payload || loaded === 1 || loaded % 5 === 0 || loaded === db.shards.length || data.priority) {
       clearTimeout(timer)
       search()
     }
