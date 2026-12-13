@@ -60,7 +60,7 @@ export function ShortcutsModal({ open, onClose, onRunExampleQuery, manifest }) {
       <div className="ex-modal-card ex-modal-card--wide">
         <div className="ex-modal-head">
           <h3 className="ex-modal-title">快捷键与搜索语法</h3>
-          <img className="ex-wordmark" src="./data/brand/orange-o2.png" alt="OrangeO²" width="112" height="29" />
+          <img className="ex-wordmark" src="./data/brand/OrangeO2-Signature.svg" alt="OrangeO²" width="112" height="27" />
           <button
             type="button"
             className="ex-icon-btn"

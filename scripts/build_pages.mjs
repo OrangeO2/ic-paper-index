@@ -45,7 +45,9 @@ function preview(paper, file) {
 <meta property="og:type" content="article">
 <meta property="og:url" content="${site}${file}">
 <link rel="canonical" href="${site}${file}">
-<link rel="icon" type="image/png" href="../../data/brand/o2.png">
+<link rel="icon" type="image/svg+xml" sizes="any" href="../../data/brand/OrangeO2-Mark.svg">
+<link rel="icon" type="image/svg+xml" sizes="any" media="(prefers-color-scheme: dark)" href="../../data/brand/OrangeO2-Mark-Reverse.svg">
+<link rel="apple-touch-icon" href="../../data/brand/Avatar-Paper.png">
 </head><body><h1>${title}</h1><p>${summary}</p><a href="${escape(target)}">打开题录</a>
 <script>location.replace(${js(target)})</script></body></html>`
 }
@@ -86,7 +88,7 @@ export async function buildPages(write) {
   for (const family of ['inter', 'jetbrains-mono', 'stix-two-text']) {
     write('fonts/' + family + '.txt', fs.readFileSync('src_app/licenses/' + family + '.txt'))
   }
-  for (const asset of ['o2.png', 'orange-o2.png']) {
+  for (const asset of ['OrangeO2-Signature.svg', 'OrangeO2-Mark.svg', 'OrangeO2-Mark-Reverse.svg', 'Avatar-Paper.png']) {
     const file = 'data/brand/' + asset
     write(file, fs.readFileSync(file))
   }

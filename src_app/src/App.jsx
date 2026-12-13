@@ -1080,7 +1080,7 @@ export default function App() {
             onClick={() => setTab('explore')}
             title="返回论文列表"
           >
-            <img className="ex-site-mark" src="./data/brand/o2.png" width="38" height="38" alt="O²" />
+            <img className="ex-site-mark" src="./data/brand/OrangeO2-Mark.svg" width="38" height="34" alt="O²" />
             <span className="ex-brand-text">
               <span className="ex-brand-en">IEEE 集成电路与微波论文库</span>
               <span className="ex-brand-short">IEEE IC 论文库</span>
@@ -1723,7 +1723,7 @@ export default function App() {
       {/* Quiet Archival Footer */}
       <footer className="ex-footer">
         <div className="ex-container ex-footer-inner">
-          <img className="ex-wordmark" src="./data/brand/orange-o2.png" alt="OrangeO²" width="132" height="34" loading="lazy" />
+          <img className="ex-wordmark" src="./data/brand/OrangeO2-Signature.svg" alt="OrangeO²" width="132" height="32" loading="lazy" />
           <span>
             仅收录公开文献题录（不含 PDF 正文）· 按刊物分片离线运行 · 2016 CICC 未办 · 2020 ESSCIRC 停办
           </span>
