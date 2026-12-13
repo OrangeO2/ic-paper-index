@@ -210,7 +210,7 @@ export default function App() {
     useIndex(manifest, initialRoute, filters, effectiveSortBy, effectiveSortDir, savedStore, wantChart, drawerKey)
   const isLoadingShards = shardsLoaded < shardsTotal
   const incomplete = shardErrors.length > 0
-  const [introInHeader] = useState(() => matchMedia('(max-width: 1024px), (max-height: 640px)').matches)
+  const [introInHeader] = useState(() => !stripExpanded || matchMedia('(max-width: 1024px), (max-height: 640px)').matches)
   const openingFilm = isLoadingShards && !error && !incomplete && !focusedSearch && filters.tab === 'explore'
     ? <OpeningFilm loaded={allRows.length} total={manifest.meta.total} />
     : null

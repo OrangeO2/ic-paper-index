@@ -13,6 +13,25 @@
     <link rel="icon" type="image/svg+xml" sizes="any" media="(prefers-color-scheme: dark)" href="./data/brand/OrangeO2-Mark-Reverse.svg" />
     <link rel="apple-touch-icon" href="./data/brand/Avatar-Paper.png" />
     <title>IEEE 集成电路与微波论文库 · IC &amp; Microwave Paper Index（2000–2026）</title>
+    <script>
+      // Start the single video request before the app bundle and venue downloads.
+      (() => {
+        if (location.hash || document.hidden || navigator.connection?.saveData ||
+            matchMedia('(prefers-reduced-motion: reduce)').matches) return
+        const key = 'ic-paper-index:orangeo2-intro'
+        try {
+          if (localStorage.getItem(key)) return
+          localStorage.setItem(key, '1')
+        } catch { return }
+        const video = document.createElement('video')
+        video.muted = true
+        video.playsInline = true
+        video.disablePictureInPicture = true
+        video.preload = 'auto'
+        video.src = './data/brand/OrangeO2-Intro.mp4'
+        window.__ORANGEO2_INTRO__ = video
+      })()
+    </script>
   </head>
   <body>
     <div id="root"><div class="ex-boot" role="status">正在打开 IEEE 集成电路与微波论文库…</div></div>

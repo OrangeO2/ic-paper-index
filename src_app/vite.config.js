@@ -21,7 +21,7 @@ function injectExternalPapersManifest() {
       const marker = '<!--__PAPERS_MANIFEST_SCRIPT__-->'
       const tag = '<script src="./data/manifest.js?v=2.2"></script>'
       const cleaned = html.replace(marker, '').replace(tag, '')
-      const scriptIdx = cleaned.indexOf('<script')
+      const scriptIdx = cleaned.indexOf('<script type="module"')
       if (scriptIdx >= 0) {
         return cleaned.slice(0, scriptIdx) + tag + '\n    ' + cleaned.slice(scriptIdx)
       }
