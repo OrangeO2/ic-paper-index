@@ -84,7 +84,7 @@ def verify(ctx):
     a.wait_for_function("__EXPLORER_DIAG__.filteredCount === 400")
     for q in ["SAR", "10-bit", "10b SAR ADC"]:
         field.fill(q)
-    a.wait_for_function("__EXPLORER_DIAG__.filteredCount === 133")
+    a.wait_for_function("__EXPLORER_DIAG__.filteredCount === 132")
     a.set_viewport_size({"width": 320, "height": 720})
     assert a.evaluate("document.documentElement.scrollWidth <= innerWidth")
     a.set_viewport_size({"width": 1366, "height": 768})

@@ -262,6 +262,8 @@ CANONICAL_TOPICS = (
     "图像传感器/成像",
     "传感器/MEMS/生物医疗",
     "器件/工艺/建模/可靠性",
+    "控制/动力学与系统理论",
+    "信号/图像与通信算法",
     "编辑部/索引/更正/评论",
     "其他/待归类",
 )
@@ -1890,7 +1892,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Build sharded offline JS database from canonical JSONL files.")
     parser.add_argument("--input-dir", type=Path, default=DEFAULT_INPUT_DIR, help="Directory containing canonical *.jsonl files")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="Output data directory (writes manifest.js and venues/*.js)")
-    parser.add_argument("--reclassify", action="store_true", help="Re-run unified 15-category topic_classifier_v2 across all venues")
+    parser.add_argument("--reclassify", action="store_true", help="Re-run unified 17-category topic_classifier_v2 across all venues")
     parser.add_argument("--audit", action="store_true", help="Print audit summary to stdout")
     parser.add_argument("--audit-out", type=Path, default=None, help="Write audit summary to file")
     args = parser.parse_args()

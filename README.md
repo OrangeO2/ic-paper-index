@@ -82,7 +82,7 @@ A searchable, offline index of 72,930 publication records and 154 conference pro
 | `doi:10.1109/JSSC.2004.824703` | 指定 DOI。也可使用 IEEE 文档号查询 |
 
 - `author:`、`aff:`、`topic:`、`tag:`、`proc:` 分别限定作者、第一作者单位、主题、细分方向和工艺。题名检索可识别重音、希腊字母和单位变体，如 `65-nm` 和 `65 nm`。带引号的 `title:"PA"` 按完整短词匹配。
-- 统计页提供年度趋势、15 个主题的年度矩阵、多刊对比及作者、单位、方向和工艺排行。标签允许交叉，不能将各标签数量相加作为论文总量。
+- 统计页提供年度趋势、17 个主题（含 `控制/动力学与系统理论`、`信号/图像与通信算法`）的年度矩阵、多刊对比及作者、单位、方向和工艺排行。标签允许交叉，不能将各标签数量相加作为论文总量。
 - 详情页列出已知的卷期、页码、署名、来源和关联题录。支持 CSV、JSON、BibTeX 和 IEEE 引文。勾选后再改筛选，批量导出仍覆盖原勾选项。
 - 普通 CSV、JSON、BibTeX 和详情中的引用只包含题录。导出菜单中的“个人 CSV”和“个人 JSON”会附上当前所选论文的阅读状态、收藏标记和笔记。完整迁移请用“备份收藏与笔记”。
 - 个人数据保存在当前浏览器的 IndexedDB。首次打开新版会导入原有 `ieee_ssc_explorer_v1` 数据，保留旧存储。界面偏好、各篇笔记、收藏和对比指标分别写入。同篇笔记同时编辑发生冲突时可在详情里核对并合并。升级前若旧标签页中仍有未备份笔记，请先在该页备份。换设备、换浏览器或从在线版转到离线版时，可以导入 JSON 备份。
@@ -149,7 +149,7 @@ node scripts/check_index.mjs
 | `#0007` | Dot Grid Background | Aakash Mangla | Direct re-export | 顶部点阵背景 |
 | `#0035` | Stats Section | Periphi Studio | Adapted (clamp) | 顶部实时 KPI 计数条 |
 | `#0373` | AK FAQ | Khalid Abukotsh | Controlled adapter | 虚拟滚动论文行与行内展开 |
-| `#0693` | Commit Grid | Filip Banasiak | Controlled adapter | `15 主题 × 27 年份` 热力矩阵 |
+| `#0693` | Commit Grid | Filip Banasiak | Controlled adapter | `17 主题 × 27 年份` 热力矩阵 |
 | `#0941` | Smart Toggle Switch | Russet Supply | Controlled adapter | 刊物分组/密度/图表面板分段开关 |
 | `#0974` | Morphing Dock Navbar | Matt | Controlled adapter | 顶部 3 栏液态变形导航栏 |
 | `#1007` | Download Picker | Nostromo Studio | Controlled adapter | 顶栏分裂式导出与备份菜单 |
