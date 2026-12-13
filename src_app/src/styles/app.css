@@ -118,14 +118,38 @@ body {
 
 .ex-brand {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
   text-align: left;
   background: none;
   border: 0;
   padding: 0;
   cursor: pointer;
+}
+
+.ex-site-mark {
+  display: block;
+  flex: none;
+  width: 38px;
+  height: 38px;
+}
+
+.ex-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.ex-wordmark {
+  display: block;
+  flex: none;
+  height: auto;
+}
+
+.ex-modal-head .ex-wordmark {
+  margin: 0 14px 0 auto;
 }
 
 .ex-brand-en {
@@ -1497,6 +1521,8 @@ body {
   .ex-container {
     padding: 0 12px;
   }
+  .ex-site-mark { width: 32px; height: 32px; }
+  .ex-brand { gap: 7px; }
   .ex-brand-en {
     font-size: 13.5px;
   }
@@ -1856,9 +1882,17 @@ body:has(.ex-modal-backdrop[open]) { overflow: hidden; }
   .ex-brand-cn [data-testid=shard-progress] { font-size: 9px; }
   .ex-loading-hint { display: none; }
 }
-@media (max-width: 375px) {
+@media (max-width: 395px) {
   .ex-brand-en { display: none; }
   .ex-brand-short { display: block; font-size: 14px; font-weight: 600; }
+  .ex-modal-head .ex-wordmark { width: 90px; margin-right: 8px; }
+}
+@media (max-width: 375px) {
+  .ex-topbar-inner { column-gap: 6px; }
+  .ex-brand { gap: 5px; }
+  .ex-brand-short { font-size: 13px; }
+  .ex-site-mark { width: 28px; height: 28px; }
+  .ex-modal-head .ex-wordmark { width: 68px; }
   .ex-brand-cn { letter-spacing: -.04em; }
   .ex-query-input form [data-ts-right-slot] { flex-basis: 100%; justify-content: flex-end; padding-bottom: 7px; }
   .ex-query-input form input { min-height: 40px; }

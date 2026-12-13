@@ -45,6 +45,7 @@ function preview(paper, file) {
 <meta property="og:type" content="article">
 <meta property="og:url" content="${site}${file}">
 <link rel="canonical" href="${site}${file}">
+<link rel="icon" type="image/png" href="../../data/brand/o2.png">
 </head><body><h1>${title}</h1><p>${summary}</p><a href="${escape(target)}">打开题录</a>
 <script>location.replace(${js(target)})</script></body></html>`
 }
@@ -84,6 +85,10 @@ export async function buildPages(write) {
   let html = fs.readFileSync('index.html', 'utf8')
   for (const family of ['inter', 'jetbrains-mono', 'stix-two-text']) {
     write('fonts/' + family + '.txt', fs.readFileSync('src_app/licenses/' + family + '.txt'))
+  }
+  for (const asset of ['o2.png', 'orange-o2.png']) {
+    const file = 'data/brand/' + asset
+    write(file, fs.readFileSync(file))
   }
   let fonts = 0
   html = html.replace(/data:font\/woff2;base64,([\w+/=]+)/g, (_, payload) => {

@@ -1080,11 +1080,15 @@ export default function App() {
             onClick={() => setTab('explore')}
             title="返回论文列表"
           >
-            <span className="ex-brand-en">IEEE 集成电路与微波论文库</span>
-            <span className="ex-brand-short">IEEE IC 论文库</span>
-            <span className="ex-brand-cn">
-              {allVenues.length} 刊（2000–2026）
-              {isLoadingShards && !error && <span data-testid="shard-progress"> · 加载 {shardsLoaded}/{shardsTotal}</span>}
+            <img className="ex-site-mark" src="./data/brand/o2.png" width="38" height="38" alt="O²" />
+            <span className="ex-brand-text">
+              <span className="ex-brand-en">IEEE 集成电路与微波论文库</span>
+              <span className="ex-brand-short">IEEE IC 论文库</span>
+              <span className="ex-brand-cn">
+                {isLoadingShards && !error
+                  ? <span data-testid="shard-progress">加载题录 {shardsLoaded}/{shardsTotal}</span>
+                  : allVenues.length + ' 刊（2000–2026）'}
+              </span>
             </span>
           </button>
 
@@ -1112,7 +1116,7 @@ export default function App() {
               <DownloadPicker
                 trigger="split"
                 label={selectedIds.size > 0 ? `导出 (${selectedIds.size})` : '导出 CSV'}
-                icon={true}
+                icon={!narrow}
                 onPrimaryClick={() => handleExportCSV()}
                 items={downloadItems}
                 menu={{ align: 'right', direction: 'down', minWidth: 256, zIndex: 900 }}
@@ -1719,6 +1723,7 @@ export default function App() {
       {/* Quiet Archival Footer */}
       <footer className="ex-footer">
         <div className="ex-container ex-footer-inner">
+          <img className="ex-wordmark" src="./data/brand/orange-o2.png" alt="OrangeO²" width="132" height="34" loading="lazy" />
           <span>
             仅收录公开文献题录（不含 PDF 正文）· 按刊物分片离线运行 · 2016 CICC 未办 · 2020 ESSCIRC 停办
           </span>
