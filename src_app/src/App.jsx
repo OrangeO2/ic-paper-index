@@ -12,6 +12,7 @@ import { FilterBar } from './components/FilterBar.jsx'
 import { CompareDialog } from './components/CompareDialog.jsx'
 import { useIndex } from './lib/useIndex.js'
 import { QueryInput } from './components/QueryInput.jsx'
+import { OpeningFilm } from './components/OpeningFilm.jsx'
 import { DetailDrawer } from './components/DetailDrawer.jsx'
 import { ErrorBoundary } from './components/ErrorBoundary.jsx'
 import { InsightsView } from './components/InsightsView.jsx'
@@ -209,6 +210,10 @@ export default function App() {
     useIndex(manifest, initialRoute, filters, effectiveSortBy, effectiveSortDir, savedStore, wantChart, drawerKey)
   const isLoadingShards = shardsLoaded < shardsTotal
   const incomplete = shardErrors.length > 0
+  const [introInHeader] = useState(() => matchMedia('(max-width: 1024px), (max-height: 640px)').matches)
+  const openingFilm = isLoadingShards && !error && !incomplete && !focusedSearch && filters.tab === 'explore'
+    ? <OpeningFilm loaded={allRows.length} total={manifest.meta.total} />
+    : null
   const analytics = useMemo(() => computed || (db && wantChart ? computeAnalytics([], db) : null), [computed, db, wantChart])
 
   const savedStats = useMemo(() => getSavedStats(userStore), [userStore])
@@ -1150,6 +1155,7 @@ export default function App() {
 
       {/* Hero KPI Band w/ subtle #0007 Dot Grid Background & live #0035 Stats Section */}
       {!focusedSearch && <div className="ex-hero-band">
+        {introInHeader && openingFilm}
         <div className="ex-dotgrid-wrap" aria-hidden="true" data-dakota-id="0007">
           <ErrorBoundary label="DotGridBackground #0007">
             <DotGridBackground
@@ -1418,6 +1424,7 @@ export default function App() {
               {/* Compact Collapsible Analytics Strip (DEFAULT EXPANDED) */}
               {filters.tab === 'explore' && (!compactTools || stripExpanded) && (
                 <section className="ex-strip-card" aria-label="年度趋势">
+                  {!introInHeader && stripExpanded && openingFilm}
                   <div className={`ex-strip-head ${!stripExpanded ? 'is-collapsed' : ''}`}>
                     <div className="ex-strip-title-group">
                       <span className="ex-strip-title">年度趋势</span>

@@ -103,6 +103,8 @@ A searchable, offline index of 72,930 publication records and 154 conference pro
 
 ## 在线版与自动测试
 
+首次直接打开首页时，OrangeO² 静音动画与题录同时加载，最多播放 3 秒。题录载入完成或开始操作时，动画立即退出。浏览器在本地记住首次访问，刷新、打开论文链接或启用“减少动态效果”时跳过动画。
+
 检索、排序与统计在浏览器的 Web Worker 中执行。网页优先加载近期 ISSCC 题录和指定来源，再补齐剩余刊物。加载进度见顶部，统计和当前检索的整批导出以完成加载后的数据为准。
 
 推送到 main 后，GitHub Actions 检查题录和离线版交互，再生成 Pages 站点。工作流以仓库根目录的 `index.html` 为发布输入。在线版单独加载所需字体，并为每条题录生成有独立标题、作者与来源的分享页。打开[单篇示例](https://orangeo2.github.io/ic-paper-index/p/79/10.1109-isscc49663.2026.11409279.html)会进入站内详情。原有检索和单篇链接仍可使用。
