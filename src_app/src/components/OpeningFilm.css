@@ -1,65 +1,85 @@
-/* Same geometry before, during and after the film. */
-.ex-strip-card { position: relative; }
+/* Keep the first paint and the film on the same warm background. */
+html[data-opening] .ex-boot,
 .ex-intro {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  z-index: 3;
+  z-index: 1000;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  padding: 0;
   overflow: hidden;
-  pointer-events: none;
-  opacity: 0;
-  background: linear-gradient(172deg, #e8e0d7, #dad4cb 60%, #d9d2c8);
+  color: transparent;
+  background: radial-gradient(ellipse at 25% 0%, #eee5db, transparent 63%),
+    linear-gradient(160deg, #e5dcd4, #d8cfc5);
 }
-.ex-intro[data-playing=true] {
-  opacity: 1;
-  animation: ex-film 3s linear forwards;
+html:has(.ex-intro[data-leaving=false]) { overflow: hidden; }
+.ex-intro {
   cursor: pointer;
-  pointer-events: auto;
+  color: #52483e;
+  font: 500 13px/1.5 var(--font-sans);
+  -webkit-tap-highlight-color: transparent;
 }
 .ex-intro video {
   display: block;
-  width: auto;
-  height: 100%;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(100%, 154vh, 1480px);
   aspect-ratio: 16 / 9;
   object-fit: contain;
-  position: absolute;
-  left: 50%;
-  top: 47%;
-  transform: translate(-50%, -50%);
-  max-width: 100%;
-  mask-image: radial-gradient(ellipse 54% 52%, black 80%, transparent 100%);
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse closest-side, black 86%, transparent 100%);
 }
+.ex-intro-skip {
+  position: absolute;
+  top: max(20px, env(safe-area-inset-top));
+  right: clamp(18px, 3vw, 48px);
+  padding: 7px 16px;
+  border: 1px solid rgb(65 44 26 / 17%);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 15%);
+}
+.ex-intro-skip:hover { background: rgb(255 255 255 / 38%); }
 .ex-intro-caption {
   position: absolute;
-  bottom: 6%;
-  inset-inline: 14px;
-  display: flex;
-  justify-content: center;
+  left: 50%;
+  bottom: max(8%, calc(env(safe-area-inset-bottom) + 18px));
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: 1fr auto;
   align-items: baseline;
-  gap: 8px;
-  color: #544b41;
-  font-size: 12px;
+  row-gap: 10px;
+  width: clamp(196px, 21vw, 288px);
+  text-align: left;
 }
-.ex-intro-caption span + span {
-  font: 500 11.5px var(--font-mono);
+.ex-intro-caption > span:nth-child(2) {
+  font: 500 12px var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
-.ex-intro-progress {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  width: 100%;
+.ex-intro-track {
+  grid-column: 1 / -1;
   height: 2px;
+  background: rgb(65 44 26 / 14%);
+}
+.ex-intro-track > span {
+  display: block;
+  height: 100%;
   background: #e95819;
   transform-origin: left;
-  transition: transform .2s ease-out;
+  transition: transform .16s ease-out;
 }
-.ex-hero-band .ex-intro-caption { bottom: 5px; font-size: 11px; }
-.ex-hero-band .ex-intro-caption span + span { font-size: 10.5px; }
-.ex-hero-band .ex-intro video { height: 86%; top: 43%; }
-@keyframes ex-film {
-  0% { opacity: 0; }
-  5%, 95% { opacity: 1; }
-  100% { opacity: 0; }
+/* Hand input back to the homepage at the start of the fade. */
+.ex-intro[data-leaving=true] {
+  pointer-events: none;
+  animation: ex-intro-out .26s ease-out forwards;
+}
+@keyframes ex-intro-out { to { opacity: 0; } }
+@media (max-height: 480px) {
+  .ex-intro video { width: min(100%, 138vh); top: 46%; }
+  .ex-intro-caption { bottom: 5%; row-gap: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ex-intro { display: none; }

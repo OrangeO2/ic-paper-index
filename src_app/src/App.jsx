@@ -210,10 +210,6 @@ export default function App() {
     useIndex(manifest, initialRoute, filters, effectiveSortBy, effectiveSortDir, savedStore, wantChart, drawerKey)
   const isLoadingShards = shardsLoaded < shardsTotal
   const incomplete = shardErrors.length > 0
-  const [introInHeader] = useState(() => !stripExpanded || matchMedia('(max-width: 1024px), (max-height: 640px)').matches)
-  const openingFilm = isLoadingShards && !error && !incomplete && !focusedSearch && filters.tab === 'explore'
-    ? <OpeningFilm loaded={allRows.length} total={manifest.meta.total} />
-    : null
   const analytics = useMemo(() => computed || (db && wantChart ? computeAnalytics([], db) : null), [computed, db, wantChart])
 
   const savedStats = useMemo(() => getSavedStats(userStore), [userStore])
@@ -1065,6 +1061,8 @@ export default function App() {
 
   return (
     <div className={`ex-app${focusedSearch ? ' is-searching' : ''}`}>
+      <OpeningFilm loading={isLoadingShards && !error && !incomplete}
+        loaded={allRows.length} total={manifest.meta.total} />
       {/* Hidden JSON restore file input */}
       <input
         ref={restoreInputRef}
@@ -1155,7 +1153,6 @@ export default function App() {
 
       {/* Hero KPI Band w/ subtle #0007 Dot Grid Background & live #0035 Stats Section */}
       {!focusedSearch && <div className="ex-hero-band">
-        {introInHeader && openingFilm}
         <div className="ex-dotgrid-wrap" aria-hidden="true" data-dakota-id="0007">
           <ErrorBoundary label="DotGridBackground #0007">
             <DotGridBackground
@@ -1424,7 +1421,6 @@ export default function App() {
               {/* Compact Collapsible Analytics Strip (DEFAULT EXPANDED) */}
               {filters.tab === 'explore' && (!compactTools || stripExpanded) && (
                 <section className="ex-strip-card" aria-label="年度趋势">
-                  {!introInHeader && stripExpanded && openingFilm}
                   <div className={`ex-strip-head ${!stripExpanded ? 'is-collapsed' : ''}`}>
                     <div className="ex-strip-title-group">
                       <span className="ex-strip-title">年度趋势</span>

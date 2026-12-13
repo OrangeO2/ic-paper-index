@@ -18,12 +18,14 @@
       (() => {
         if (location.hash || document.hidden || navigator.connection?.saveData ||
             matchMedia('(prefers-reduced-motion: reduce)').matches) return
-        const key = 'ic-paper-index:orangeo2-intro'
+        const key = 'ic-paper-index:orangeo2-fullscreen'
         try {
           if (localStorage.getItem(key)) return
           localStorage.setItem(key, '1')
         } catch { return }
+        document.documentElement.dataset.opening = ''
         const video = document.createElement('video')
+        video.poster = './data/brand/OrangeO2-Intro.webp'
         video.muted = true
         video.playsInline = true
         video.disablePictureInPicture = true

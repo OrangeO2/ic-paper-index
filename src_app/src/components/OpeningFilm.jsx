@@ -1,31 +1,34 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import './OpeningFilm.css'
 
-// Reuse the video started in the document head. Playback never gates the index.
-export function OpeningFilm({ loaded, total }) {
+// The first visit starts downloading the film in the document head, alongside the index.
+export function OpeningFilm({ loading, loaded, total }) {
   const [player, setPlayer] = useState(() => window.__ORANGEO2_INTRO__)
-  const [playing, setPlaying] = useState(false)
+  const [skipped, setSkipped] = useState(false)
   const slot = useRef(null)
+  const leaving = !loading || skipped
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!player) return
     delete window.__ORANGEO2_INTRO__
+    delete document.documentElement.dataset.opening
     const motion = matchMedia('(prefers-reduced-motion: reduce)')
+    const skip = () => setSkipped(true)
     const stop = () => setPlayer(null)
-    const events = ['pointerdown', 'keydown', 'focusin', 'input', 'wheel', 'touchstart', 'pagehide', 'hashchange']
-    for (const type of events) window.addEventListener(type, stop, { capture: true, passive: true })
+    const events = ['keydown', 'wheel', 'touchmove', 'hashchange']
+    for (const type of events) window.addEventListener(type, skip, { capture: true, passive: true })
     document.addEventListener('visibilitychange', stop)
     motion.addEventListener('change', stop)
     slot.current.append(player)
-    player.onplaying = () => setPlaying(true)
-    player.onended = player.onerror = stop
+    // Hold the final wordmark on slow connections. Only the index determines readiness.
+    player.onerror = stop
     if (document.hidden || motion.matches || player.error) stop()
     else player.play().catch(stop)
     return () => {
-      for (const type of events) window.removeEventListener(type, stop, true)
+      for (const type of events) window.removeEventListener(type, skip, true)
       document.removeEventListener('visibilitychange', stop)
       motion.removeEventListener('change', stop)
-      player.onplaying = player.onended = player.onerror = null
+      player.onerror = null
       player.pause()
       player.remove()
       player.removeAttribute('src')
@@ -34,15 +37,20 @@ export function OpeningFilm({ loaded, total }) {
   }, [player])
 
   if (!player) return null
+  const progress = loaded / total
   return (
-    <div className="ex-intro" data-playing={playing} aria-hidden="true"
-      onAnimationEnd={() => setPlayer(null)}>
-      <div ref={slot} />
-      <div className="ex-intro-caption">
+    <button type="button" className="ex-intro" data-leaving={leaving}
+      aria-label="跳过动画，进入首页" tabIndex={leaving ? -1 : 0}
+      onClick={() => setSkipped(true)} onAnimationEnd={() => setPlayer(null)}>
+      <span ref={slot} aria-hidden="true" />
+      <span className="ex-intro-skip">跳过</span>
+      <span className="ex-intro-caption" aria-hidden="true">
         <span>正在载入论文库</span>
-        <span>{Math.floor(100 * loaded / total)}%</span>
-      </div>
-      <div className="ex-intro-progress" style={{ transform: 'scaleX(' + loaded / total + ')' }} />
-    </div>
+        <span>{Math.floor(100 * progress)}%</span>
+        <span className="ex-intro-track">
+          <span style={{ transform: 'scaleX(' + progress + ')' }} />
+        </span>
+      </span>
+    </button>
   )
 }

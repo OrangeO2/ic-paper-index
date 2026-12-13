@@ -88,7 +88,7 @@ export async function buildPages(write) {
   for (const family of ['inter', 'jetbrains-mono', 'stix-two-text']) {
     write('fonts/' + family + '.txt', fs.readFileSync('src_app/licenses/' + family + '.txt'))
   }
-  for (const asset of ['OrangeO2-Signature.svg', 'OrangeO2-Mark.svg', 'OrangeO2-Mark-Reverse.svg', 'Avatar-Paper.png', 'OrangeO2-Intro.mp4']) {
+  for (const asset of ['OrangeO2-Signature.svg', 'OrangeO2-Mark.svg', 'OrangeO2-Mark-Reverse.svg', 'Avatar-Paper.png', 'OrangeO2-Intro.mp4', 'OrangeO2-Intro.webp']) {
     const file = 'data/brand/' + asset
     write(file, fs.readFileSync(file))
   }
