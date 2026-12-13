@@ -2,7 +2,7 @@
 
 **[在线检索](https://orangeo2.github.io/ic-paper-index/)** · [下载离线版](https://github.com/OrangeO2/ic-paper-index/archive/refs/heads/main.zip)
 
-截至 2026 年 12 月 12 日，本站可检索 **73,084 条记录**，包括 72,930 条出版题录和 154 条会议议程。默认检索 **71,587 条**，其中 71,433 条为技术论文、综述、主旨报告和短课，另有 154 条会议议程。取消“隐藏非技术与重复项”可查看其余 1,497 条出版记录。
+截至 2026 年 12 月 13 日，本站可检索 **73,084 条记录**，包括 72,930 条出版题录和 154 条会议议程。默认检索 **71,573 条**，其中 71,419 条为技术论文、综述、主旨报告和短课，另有 154 条会议议程。取消“隐藏非技术与重复项”可查看其余 1,511 条出版记录。
 
 A searchable, offline index of 72,930 publication records and 154 conference program entries from 15 IEEE conference and journal collections. Download the repository, extract it and open `index.html` to search locally.
 
@@ -20,7 +20,7 @@ A searchable, offline index of 72,930 publication records and 154 conference pro
 | 来源 | 出版年份 | 出版题录 | 默认出版统计 | 短课 | 在线优先 | 单位待核 | 本次新增出版题录 |
 |---|---|---:|---:|---:|---:|---:|---:|
 | ISSCC | 2000–2026 | 6,021 | 6,020 | 234 | 0 | 0 | 5 |
-| CICC | 2000–2026 | 3,591 | 3,583 | 68 | 0 | 0 | 2 |
+| CICC | 2000–2026 | 3,591 | 3,573 | 68 | 0 | 0 | 2 |
 | VLSI | 2022–2026 | 1,211 | 1,211 | 0 | 0 | 0 | 0 |
 | VLSI-C | 2000–2021 | 2,290 | 2,277 | 0 | 0 | 0 | 0 |
 | VLSI-T | 2000–2021 | 1,923 | 1,913 | 0 | 0 | 2 | 1 |
@@ -29,12 +29,12 @@ A searchable, offline index of 72,930 publication records and 154 conference pro
 | A-SSCC | 2005–2025 | 2,118 | 2,115 | 0 | 0 | 0 | 0 |
 | JSSC | 2000–2026 | 8,329 | 7,883 | 0 | 138 | 0 | 11 |
 | OJ-SSCS | 2021–2026 | 207 | 187 | 0 | 18 | 0 | 0 |
-| TCAS-I | 2000–2026 | 9,390 | 9,212 | 0 | 119 | 1 | 4 |
-| TCAS-II | 2000–2026 | 9,563 | 9,465 | 0 | 128 | 5 | 2 |
+| TCAS-I | 2000–2026 | 9,390 | 9,211 | 0 | 119 | 1 | 4 |
+| TCAS-II | 2000–2026 | 9,563 | 9,464 | 0 | 128 | 5 | 2 |
 | TMTT | 2000–2026 | 13,058 | 12,594 | 0 | 155 | 0 | 3 |
-| MWCL | 2000–2026 | 8,056 | 7,926 | 0 | 238 | 1 | 2 |
+| MWCL | 2000–2026 | 8,056 | 7,924 | 0 | 238 | 1 | 2 |
 | JMW | 2021–2026 | 555 | 505 | 0 | 6 | 1 | 0 |
-| **合计** | **2000–2026** | **72,930** | **71,433** | **302** | **802** | **10** | **30** |
+| **合计** | **2000–2026** | **72,930** | **71,419** | **302** | **802** | **10** | **30** |
 
 - ISSCC 和 CICC 收录独立教程与短课。CICC 在 2015 年后下一卷为 2017 年。A-SSCC 自 2005 年开始收录。
 - VLSI-C 与 VLSI-T 代表 2000–2021 年独立的电路卷与技术卷。VLSI 代表 2022 年起的合卷。ESSERC 包括 2000–2023 年的 ESSCIRC，2020 年论文会议延期。
@@ -72,7 +72,7 @@ A searchable, offline index of 72,930 publication records and 154 conference pro
 
 | 检索式 | 范围 |
 |---|---|
-| `venue:TCAS-I` | 仅 TCAS-I，默认 9,212 条 |
+| `venue:TCAS-I` | 仅 TCAS-I，默认 9,211 条 |
 | `venue:JSSC` | 仅 JSSC，默认 7,883 条 |
 | `venue:VLSI` | 合卷，默认 1,211 条 |
 | `venue:VLSI-all` | 合卷及两个历史分卷，与“VLSI 系列”分组一致 |

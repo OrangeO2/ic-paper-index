@@ -1493,6 +1493,8 @@ def load_canonical_records(
                 if "&#" in authors:
                     authors = html.unescape(authors)
                 aff = str(r.get("aff") or "").strip() or "未获取"
+                if "&#" in aff:
+                    aff = html.unescape(aff)
                 topic = str(r.get("topic") or "").strip()
                 if doc_type in NON_TECHNICAL_DOC_TYPES:
                     topic = "编辑部/索引/更正/评论"
