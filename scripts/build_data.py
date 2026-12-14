@@ -46,15 +46,24 @@ YEAR_MAX = 2026
 YEARS = list(range(YEAR_MIN, YEAR_MAX + 1))
 
 PACKS = (
-    {"id": "ic", "label": "集成电路", "defaultEnabled": True},
-    {"id": "rf", "label": "射频 / 微波", "defaultEnabled": True},
-    {"id": "optics_core", "label": "光学核心刊", "defaultEnabled": False},
-    {"id": "optics_broad", "label": "光学扩展刊", "defaultEnabled": False},
+    {"id": "ic", "label": "集成电路与系统", "defaultEnabled": True},
+    {"id": "rf", "label": "射频与微波", "defaultEnabled": True},
+    {"id": "optics_core", "label": "光通信与硅光核心", "defaultEnabled": False},
+    {"id": "optics_broad", "label": "泛光学高通量刊会", "defaultEnabled": False},
 )
 
 # Inclusive windows keyed by slug, e.g. ((2000, 2015), (2016, 2021), (2022, 2026)).
 # Keep the configured bounds in the file name as new records fill out a window.
-SHARD_YEAR_BUCKETS: Dict[str, Tuple[Tuple[int, int], ...]] = {}
+SHARD_YEAR_BUCKETS: Dict[str, Tuple[Tuple[int, int], ...]] = {
+    "jlt": ((2000, 2015), (2016, 2026)),
+    "ptl": ((2000, 2014), (2015, 2026)),
+    "ofc": ((2000, 2015), (2016, 2026)),
+    "cleo_eu": ((2000, 2013), (2014, 2026)),
+    "oe": ((2000, 2009), (2010, 2012), (2013, 2015), (2016, 2018),
+           (2019, 2021), (2022, 2024), (2025, 2026)),
+    "ol": ((2000, 2010), (2011, 2016), (2017, 2022), (2023, 2026)),
+    "cleo": ((2000, 2007), (2008, 2012), (2013, 2017), (2018, 2022), (2023, 2026)),
+}
 
 # Ordered venue registry: defines display order, group, colors, aliases, citation metadata, and notes.
 VENUE_SPECS = (
@@ -244,6 +253,145 @@ VENUE_SPECS = (
         "priority": 15,
         "note": "2021 年创刊；含 Early Access",
     },
+    # --- Optical communications, silicon photonics, and broader optics ---
+    {
+        "code": "JLT", "slug": "jlt", "pack": "optics_core", "group": "journal",
+        "label": "JLT", "abbr": "IEEE/Optica J. Lightwave Technol.",
+        "fullName": "IEEE/Optica Journal of Lightwave Technology", "color": "#0369A1",
+        "omittedYears": [], "priority": 16, "doiPrefixes": ["10.1109/JLT.", "10.1109/50."],
+        "note": "",
+    },
+    {
+        "code": "PTL", "slug": "ptl", "pack": "optics_core", "group": "journal",
+        "label": "PTL", "abbr": "IEEE Photon. Technol. Lett.",
+        "fullName": "IEEE Photonics Technology Letters", "color": "#0284C7",
+        "omittedYears": [], "priority": 17, "doiPrefixes": ["10.1109/LPT.", "10.1109/68."],
+        "note": "",
+    },
+    {
+        "code": "JSTQE", "slug": "jstqe", "pack": "optics_core", "group": "journal",
+        "label": "JSTQE", "abbr": "IEEE J. Sel. Topics Quantum Electron.",
+        "fullName": "IEEE Journal of Selected Topics in Quantum Electronics", "color": "#0891B2",
+        "omittedYears": [], "priority": 18, "doiPrefixes": ["10.1109/JSTQE.", "10.1109/2944."],
+        "note": "",
+    },
+    {
+        "code": "JOCN", "slug": "jocn", "pack": "optics_core", "group": "journal",
+        "label": "JOCN", "abbr": "J. Opt. Commun. Netw.",
+        "fullName": "IEEE/Optica Journal of Optical Communications and Networking", "color": "#0E7490",
+        "omittedYears": [], "priority": 19, "doiPrefixes": ["10.1364/JOCN."],
+        "note": "2009 年创刊",
+    },
+    {
+        "code": "JQE", "slug": "jqe", "pack": "optics_core", "group": "journal",
+        "label": "JQE", "abbr": "IEEE J. Quantum Electron.",
+        "fullName": "IEEE Journal of Quantum Electronics", "color": "#1D4ED8",
+        "omittedYears": [], "priority": 20, "doiPrefixes": ["10.1109/JQE.", "10.1109/3."],
+        "note": "",
+    },
+    {
+        "code": "PJ", "slug": "pj", "pack": "optics_core", "group": "journal",
+        "label": "PJ", "abbr": "IEEE Photon. J.",
+        "fullName": "IEEE Photonics Journal", "color": "#2563EB",
+        "omittedYears": [], "priority": 21, "doiPrefixes": ["10.1109/JPHOT."],
+        "note": "2009 年创刊",
+    },
+    {
+        "code": "Optica", "slug": "optica", "pack": "optics_core", "group": "journal",
+        "label": "Optica", "abbr": "Optica",
+        "fullName": "Optica", "color": "#4F46E5",
+        "omittedYears": [], "priority": 22, "doiPrefixes": ["10.1364/OPTICA."],
+        "note": "2014 年创刊",
+    },
+    {
+        "code": "PRJ", "slug": "prj", "pack": "optics_core", "group": "journal",
+        "label": "PRJ", "abbr": "Photonics Res.",
+        "fullName": "Photonics Research", "color": "#6366F1",
+        "omittedYears": [], "priority": 23, "doiPrefixes": ["10.1364/PRJ."],
+        "note": "2013 年创刊",
+    },
+    {
+        "code": "NatPhoton", "slug": "natphoton", "pack": "optics_core", "group": "journal",
+        "label": "NatPhoton", "abbr": "Nat. Photonics",
+        "fullName": "Nature Photonics", "color": "#7C3AED",
+        "omittedYears": [], "priority": 24,
+        "doiPrefixes": ["10.1038/s41566-", "10.1038/nphoton."],
+        "note": "含 News & Views / Highlights 等非技术条目，默认隐藏",
+    },
+    {
+        "code": "OFC", "slug": "ofc", "pack": "optics_core", "group": "conference",
+        "label": "OFC", "abbr": "Optical Fiber Commun. Conf.",
+        "fullName": "Optical Fiber Communication Conference", "color": "#047857",
+        "omittedYears": [], "priority": 25,
+        "doiPrefixes": ["10.1364/OFC.", "10.1364/NFOEC.", "10.1109/OFC."], "note": "",
+    },
+    {
+        "code": "ECOC", "slug": "ecoc", "pack": "optics_core", "group": "conference",
+        "label": "ECOC", "abbr": "Eur. Conf. Opt. Commun.",
+        "fullName": "European Conference on Optical Communication", "color": "#059669",
+        "omittedYears": [2000, 2003, 2004], "priority": 26,
+        "doiPrefixes": ["10.1109/ECOC.", "10.1049/cp.", "10.1049/icp.", "10.1364/ECOC.", "10.1364/ECEOC."],
+        "note": "2000、2003、2004 年原出版商未向 IEEE / Crossref 登记官方 DOI",
+    },
+    {
+        "code": "SiPhotonics", "slug": "siphotonics", "pack": "optics_core", "group": "conference",
+        "label": "SiPhotonics", "abbr": "IEEE Silicon Photonics Conf.",
+        "fullName": "IEEE Silicon Photonics Conference", "color": "#10B981",
+        "omittedYears": [], "priority": 27,
+        "doiPrefixes": ["10.1109/GROUP4.", "10.1109/GFP.", "10.1109/SiPhotonics."],
+        "note": "2004–2023 年名为 IEEE GFP，2024 年起更名为 SiPhotonics",
+    },
+    {
+        "code": "OIP", "slug": "oip", "pack": "optics_core", "group": "conference",
+        "label": "OIP", "abbr": "IEEE Opt. Interconnects Photon.",
+        "fullName": "IEEE Optical Interconnects & Photonics", "color": "#0D9488",
+        "omittedYears": [], "priority": 28,
+        "doiPrefixes": ["10.1109/OIC.", "10.1109/OIP."],
+        "note": "2012 年起举办，原名 OI Conference",
+    },
+    {
+        "code": "MWP", "slug": "mwp", "pack": "optics_core", "group": "conference",
+        "label": "MWP", "abbr": "IEEE Int. Top. Meeting Microw. Photon.",
+        "fullName": "IEEE International Topical Meeting on Microwave Photonics", "color": "#14B8A6",
+        "omittedYears": [], "priority": 29, "doiPrefixes": ["10.1109/MWP."], "note": "",
+    },
+    {
+        "code": "OE", "slug": "oe", "pack": "optics_broad", "group": "journal",
+        "label": "OE", "abbr": "Opt. Express",
+        "fullName": "Optics Express", "color": "#9333EA",
+        "omittedYears": [], "priority": 30, "doiPrefixes": ["10.1364/OE.", "10.1364/OPEX."], "note": "",
+    },
+    {
+        "code": "OL", "slug": "ol", "pack": "optics_broad", "group": "journal",
+        "label": "OL", "abbr": "Opt. Lett.",
+        "fullName": "Optics Letters", "color": "#A855F7",
+        "omittedYears": [], "priority": 31, "doiPrefixes": ["10.1364/OL."], "note": "",
+    },
+    {
+        "code": "CLEO", "slug": "cleo", "pack": "optics_broad", "group": "conference",
+        "label": "CLEO", "abbr": "Conf. Lasers Electro-Optics",
+        "fullName": "Conference on Lasers and Electro-Optics (US Main Conference)", "color": "#D97706",
+        "omittedYears": [], "priority": 32,
+        "doiPrefixes": ["10.1109/CLEO.", "10.1109/QELS.", "10.1364/CLEO_AT.", "10.1364/CLEO_SI.", "10.1364/CLEO_QELS."],
+        "note": "CLEO 美国主会",
+    },
+    {
+        "code": "CLEO-EU", "slug": "cleo_eu", "pack": "optics_broad", "group": "conference",
+        "label": "CLEO-EU", "abbr": "CLEO/Europe–EQEC",
+        "fullName": "CLEO/Europe–EQEC European Conference", "color": "#EA580C",
+        "omittedYears": [2001, 2002, 2004, 2006, 2008, 2010, 2012, 2014, 2015, 2016, 2018, 2020, 2022, 2024, 2026],
+        "priority": 33,
+        "doiPrefixes": ["10.1109/CLEOE-EQEC.", "10.1109/CLEOE.", "10.1109/CLEOE-IQEC.", "10.1109/EQEC.", "10.1109/IQEC."],
+        "note": "双年举办；2015 年未在 IEEE / Optica / Crossref 登记官方 DOI",
+    },
+    {
+        "code": "CLEO-PR", "slug": "cleo_pr", "pack": "optics_broad", "group": "conference",
+        "label": "CLEO-PR", "abbr": "CLEO Pacific Rim",
+        "fullName": "Conference on Lasers and Electro-Optics Pacific Rim", "color": "#F59E0B",
+        "omittedYears": [], "priority": 34,
+        "doiPrefixes": ["10.1109/CLEOPR.", "10.1109/CLEO-PR.", "10.1109/IQEC-CLEO.", "10.1364/CLEOPR."],
+        "note": "2001–2017 年单数年举办，2018 年起改为双数年举办",
+    },
 )
 
 VENUE_BY_CODE = {v["code"]: v for v in VENUE_SPECS}
@@ -267,6 +415,10 @@ CANONICAL_TOPICS = (
     "信号/图像与通信算法",
     "编辑部/索引/更正/评论",
     "其他/待归类",
+    "光通信系统与相干传输",
+    "硅光与光子集成电路",
+    "激光器/调制器与光电器件",
+    "通用光学与基础光子学",
 )
 
 NON_TECHNICAL_DOC_TYPES = frozenset({
@@ -393,20 +545,35 @@ _PROC_FAMILY_RULES: Sequence[Tuple[str, re.Pattern, Optional[re.Pattern]]] = (
     ("CMOS", re.compile(r"\b(?:cmos|rf-?cmos|rfcmos|cryo-?cmos|hv-?cmos|bcdmos)\b", re.I), None),
 )
 
+_OPTICAL_PROC_FAMILY_RULES: Sequence[Tuple[str, re.Pattern, Optional[re.Pattern]]] = (
+    ("SiPh / 硅光", re.compile(r"\b(?:SiPh|silicon\s+photonics?|silicon\s+photonic\s+(?:platform|integrat\w*|circuit))\b", re.I), None),
+    ("SiN / 氮化硅", re.compile(r"\b(?:SiN|Si3N4|silicon\s+nitride)\b"), None),
+    ("TFLN / 薄膜铌酸锂", re.compile(r"\b(?:TFLN|thin[- ]film\s+lithium\s+niobate)\b", re.I), None),
+    ("SiO2 / PLC", re.compile(r"\b(?:SiO2|silica|planar\s+lightwave\s+circuit|PLC)\b", re.I), None),
+    ("III-V/Si 异质集成", re.compile(r"\b(?:III\s*[-–]\s*V\s*(?:/|on)\s*Si|III-V/Si|heterogeneous\s+integration\s+of\s+III-V)\b", re.I), None),
+)
+
 
 _DEVICE_SIZE_BEFORE = re.compile(
     r"(?:\b(?:channel length|gate length|fin width|lg|wfin)\s*(?:of|=|~|:)?\s*|\bbeyond (?:the )?|\bsub[- ])$", re.I
 )
 _DEVICE_SIZE_AFTER = re.compile(r"^[ -]*(?:(?:gate|channel)[ -]?length|lg)\b", re.I)
 _EXPLICIT_PROCESS = re.compile(r"^[ -]*(?:(?:bulk|digital|analog|rf|standard|low[- ]power)[ -]+)?(?:cmos|bicmos|finfets?|fd-?soi|soi|technology node)\b", re.I)
+_OPTICAL_PROCESS_CONTEXT = re.compile(
+    r"\b(?:CMOS|BiCMOS|FinFET|FD[- ]?SOI|SiGe|BCD|MOSFET|foundry|technology\s+node)\b", re.I
+)
+_OPTICAL_NON_NODE_CONTEXT = re.compile(
+    r"\b(?:wavelength|spectral|waveguide|thin[- ]film|film|layer|thickness|oxide|cladding|laser|Ti:sapphire)\b", re.I
+)
 
 
-def extract_process(title: str, doc_type: str) -> List[str]:
+def extract_process(title: str, doc_type: str, pack: str = "ic") -> List[str]:
     if doc_type in NON_TECHNICAL_DOC_TYPES:
         return []
     s = normalize_for_match(title)
     if not s:
         return []
+    optical_pack = pack in {"optics_core", "optics_broad"}
 
     found_nodes: List[int] = []
     seen_nodes = set()
@@ -418,6 +585,12 @@ def extract_process(title: str, doc_type: str) -> List[str]:
         val = int(num_str)
         after = s[m.end(): m.end() + 40]
         before = s[max(0, m.start() - 32): m.start()]
+        local = s[max(0, m.start() - 64): min(len(s), m.end() + 64)]
+        if optical_pack and (
+            not (_OPTICAL_PROCESS_CONTEXT.search(local) or _OPTICAL_PROCESS_CONTEXT.search(s))
+            or _OPTICAL_NON_NODE_CONTEXT.search(local)
+        ):
+            continue
         if _DEVICE_SIZE_BEFORE.search(before) or _DEVICE_SIZE_AFTER.search(after):
             continue
         if val not in _PRIMARY_NM_NODES and not (1 <= val <= 1000 and _EXPLICIT_PROCESS.search(after)):
@@ -439,6 +612,12 @@ def extract_process(title: str, doc_type: str) -> List[str]:
         raw_num = m.group(1)
         val = _UM_TO_NM.get(raw_num)
         after = s[m.end(): m.end() + 40]
+        local = s[max(0, m.start() - 64): min(len(s), m.end() + 64)]
+        if optical_pack and (
+            not (_OPTICAL_PROCESS_CONTEXT.search(local) or _OPTICAL_PROCESS_CONTEXT.search(s))
+            or _OPTICAL_NON_NODE_CONTEXT.search(local)
+        ):
+            continue
         if val is None or (val not in _PRIMARY_NM_NODES and not _EXPLICIT_PROCESS.search(after)):
             continue
         if _DEVICE_SIZE_BEFORE.search(s[max(0, m.start() - 32):m.start()]) or _DEVICE_SIZE_AFTER.search(after):
@@ -458,7 +637,8 @@ def extract_process(title: str, doc_type: str) -> List[str]:
     out = [f"{n}nm" for n in sorted(found_nodes)]
 
     has_fdsoi = False
-    for label, rx, neg_rx in _PROC_FAMILY_RULES:
+    family_rules = _PROC_FAMILY_RULES + (_OPTICAL_PROC_FAMILY_RULES if optical_pack else ())
+    for label, rx, neg_rx in family_rules:
         if label == "SOI" and has_fdsoi:
             if not re.search(r"\b(?:pd-?soi|gan-on-soi|rf-?soi)\b", s, re.I):
                 continue
@@ -875,15 +1055,37 @@ SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] =
     ),
 )
 
+OPTICAL_SUBTAG_RULES: Sequence[Tuple[str, Sequence[re.Pattern], Optional[re.Pattern]]] = (
+    ("CPO / 共封装光学", (_rx(r"\b(?:co[- ]packaged\s+optics?|CPO|optical\s+I/O|co[- ]packaged\s+photonic)\b"),), None),
+    ("硅光 / SiPh", (_rx(r"\b(?:silicon\s+photonics?|SiPh|silicon\s+photonic\s+(?:integrat\w*|circuits?|platforms?))\b"),), None),
+    ("TFLN / 铌酸锂", (_rx(r"\b(?:TFLN|thin[- ]film\s+lithium\s+niobate|lithium\s+niobate|LiNbO3)\b"),), None),
+    ("相干光通信", (_rx(r"\b(?:coherent\s+optical|coherent\s+fiber|coherent\s+transmission|optical\s+coherent\s+(?:receiver|system|communication))\b"),), None),
+    ("IM/DD / PAM4 光链路", (_rx(r"\b(?:IM\s*/\s*DD|intensity[- ]modulation\s*/\s*direct[- ]detection|PAM[- ]?4|PAM4|direct[- ]detect(?:ion)?\s+optical)\b"),), None),
+    ("微环调制器 / MRM", (_rx(r"\b(?:microring\s+(?:modulators?|resonators?)|micro[- ]ring\s+(?:modulators?|resonators?)|MRM)\b"),), None),
+    ("马赫曾德尔 / MZM", (_rx(r"\b(?:Mach[- ]Zehnder|MZMs?|Mach[- ]Zehnder\s+modulators?)\b"),), None),
+    ("激光器 / DFB / VCSEL", (_rx(r"\b(?:lasers?|DFB|VCSELs?|vertical[- ]cavity\s+surface[- ]emitting)\b"),), None),
+    ("光电探测器 / PD / APD", (_rx(r"\b(?:photodetectors?|photodiodes?|UTC[- ]?PD|SPADs?|APDs?)\b"),), None),
+    ("光频梳 / Microcomb", (_rx(r"\b(?:optical\s+frequency\s+combs?|frequency\s+combs?|microcombs?|micro[- ]combs?)\b"),), None),
+    ("光计算 / 光神经网络", (_rx(r"\b(?:optical\s+comput(?:ing|ation)|photonic\s+comput(?:ing|ation)|optical\s+neural\s+networks?|photonic\s+neural\s+networks?)\b"),), None),
+    ("光纤放大器 / EDFA / SOA", (_rx(r"\b(?:erbium[- ]doped\s+fiber\s+amplifiers?|EDFAs?|semiconductor\s+optical\s+amplifiers?|SOAs?)\b"),), _rx(r"\bsafe\s+operating\s+area\b")),
+    ("光纤传感 / 光栅", (_rx(r"\b(?:fiber[- ]optic\s+sensors?|optical\s+fiber\s+sensing|fiber\s+bragg\s+gratings?|FBGs?)\b"),), None),
+    ("量子光子 / 单光子", (_rx(r"\b(?:quantum\s+photonics?|single[- ]photon\s+(?:sources?|detectors?|devices?|emitters?)|photon[- ]pair\s+sources?)\b"),), None),
+)
 
-def extract_subtags(title: str, doc_type: str) -> List[str]:
+
+def extract_subtags(title: str, doc_type: str, pack: str = "ic") -> List[str]:
     if doc_type in NON_TECHNICAL_DOC_TYPES:
         return []
     s = normalize_for_match(title)
     if not s:
         return []
     hits: List[str] = []
-    for label, pos_list, neg in SUBTAG_RULES:
+    rule_set = SUBTAG_RULES + (OPTICAL_SUBTAG_RULES if pack in {"optics_core", "optics_broad"} else ())
+    for label, pos_list, neg in rule_set:
+        if pack in {"optics_core", "optics_broad"} and label == "光电探测器 / PD / APD":
+            # Generic PD is accepted only beside optical detector language, never phase detectors.
+            if re.search(r"\bPD\b", s) and not re.search(r"\b(?:photodetectors?|photodiodes?|UTC[- ]?PD|SPADs?|APDs?)\b", s, re.I):
+                continue
         if any(p.search(s) for p in pos_list):
             if label == "基准源 / Bandgap" and re.search(r"\b(?:electromagnetic|photonic|wide|acoustic|optical)[- ]*bandgap\b", s, re.I) and not re.search(r"\breferences?\b", s, re.I):
                 continue
@@ -1503,13 +1705,13 @@ def load_canonical_records(
                 if doc_type in NON_TECHNICAL_DOC_TYPES:
                     topic = "编辑部/索引/更正/评论"
                 elif reclassify_fn is not None and not r.get("topic_reviewed"):
-                    topic = reclassify_fn(title, doc_type)
+                    topic = reclassify_fn(title, doc_type, spec.get("pack", "ic"))
                 if topic not in CANONICAL_TOPICS:
                     raise ValueError(f"Non-canonical topic {topic!r} in {path.name}:{line_no}")
 
                 norm_aff = normalize_affiliation(aff)
-                subtags = extract_subtags(title, doc_type)
-                procs = extract_process(title, doc_type)
+                subtags = extract_subtags(title, doc_type, spec.get("pack", "ic"))
+                procs = extract_process(title, doc_type, spec.get("pack", "ic"))
                 for labels, key in ((subtags, "subtags"), (procs, "process")):
                     for tag, include in r.get("reviewed_" + key, {}).items():
                         if include and tag not in labels:

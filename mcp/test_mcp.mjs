@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -40,7 +40,9 @@ function makeOpenAlexMock() {
 
 const doi = '10.1109/JSSC.2016.2517119'
 const other = '10.1109/JSSC.2004.824703'
-const cache = await mkdtemp(join(tmpdir(), 'ic-paper-index-test-'))
+const testCachePath = process.env.IC_PAPER_INDEX_TEST_CACHE_DIR
+const cache = testCachePath ? resolve(testCachePath) : await mkdtemp(join(tmpdir(), 'ic-paper-index-test-'))
+if (testCachePath) await mkdir(cache, { recursive: true })
 const server = fileURLToPath(new URL('./server.mjs', import.meta.url))
 const preload = 'data:text/javascript,' + encodeURIComponent(`globalThis.fetch = (${makeOpenAlexMock})()`)
 const mcpExecutable = process.env.IC_PAPER_INDEX_MCP_EXECUTABLE
@@ -114,6 +116,9 @@ async function testSearch() {
   const rfVenues = db.venueMeta.filter(venue => venue.pack === 'rf').map(venue => venue.code)
   assert.equal(rf.total, rfVenues.reduce((sum, code) => sum + db.meta.byVenue[code].total, 0))
   assert.ok(rf.papers.every(p => rfVenues.includes(p.venue)))
+  const optics = await call('search_papers', { query: 'venue:OFC', packs: ['optics_core'], include_non_tech: true, limit: 1 })
+  assert.equal(optics.total, db.meta.byVenue.OFC.total)
+  assert.equal(optics.papers[0].venue, 'OFC')
   assert.equal((await call('search_papers', { packs: [] })).total, 0)
   await invalid('search_papers', { packs: ['unknown'] })
   await invalid('search_papers', { limit: 101 })
@@ -135,6 +140,12 @@ async function testPapers() {
     'https://ieeexplore.ieee.org/abstract/document/7403843?ref=test']) {
     assert.equal((await call('get_paper', { id })).doi, doi)
   }
+  const optica = await call('get_paper', { id: '10.1364/OPTICA.573815' })
+  assert.equal(optica.venue, 'Optica')
+  assert.equal(optica.arnumber, '')
+  assert.equal(optica.ieeeUrl, '')
+  assert.equal(optica.doiUrl, 'https://doi.org/' + optica.doi)
+  assert.doesNotMatch(optica.bibtex, /ieeexplore\.ieee\.org/)
   await invalid('get_paper', { id: 'unknown' })
   const hyphenated = papers.find(p => p.hasDoi && /a-sscc/i.test(p.doi))
   assert.ok(hyphenated)
@@ -161,6 +172,9 @@ async function testTrends() {
   const rf = await call('analyze_trends', { packs: ['rf'] })
   const rfVenues = db.venueMeta.filter(venue => venue.pack === 'rf').map(venue => venue.code)
   assert.equal(rf.total, rfVenues.reduce((sum, code) => sum + db.meta.byVenue[code].technical, 0))
+  const optics = await call('analyze_trends', { packs: ['optics_core'] })
+  const opticsVenues = db.venueMeta.filter(venue => venue.pack === 'optics_core').map(venue => venue.code)
+  assert.equal(optics.total, opticsVenues.reduce((sum, code) => sum + db.meta.byVenue[code].technical, 0))
   for (const group of [a.topics, a.topNormAffs, a.topSubtags, a.topProcs, a.topAuthors]) {
     assert.ok(group[0].total > 0 && group[0].name)
   }
@@ -239,5 +253,5 @@ try {
 } finally {
   await client.close()
   if (openAlexServer) await new Promise(resolve => openAlexServer.close(resolve))
-  await rm(cache, { recursive: true, force: true })
+  if (!testCachePath) await rm(cache, { recursive: true, force: true })
 }

@@ -34,6 +34,10 @@ CATEGORIES = (
     "信号/图像与通信算法",
     "编辑部/索引/更正/评论",
     "其他/待归类",
+    "光通信系统与相干传输",
+    "硅光与光子集成电路",
+    "激光器/调制器与光电器件",
+    "通用光学与基础光子学",
 )
 
 FALLBACK_CATEGORY = "其他/待归类"
@@ -371,7 +375,21 @@ def _match_buckets(text: str, buckets) -> Tuple[str, str] | None:
     return None
 
 
-def classify_with_reason(title: str, doc_type: str = "") -> Tuple[str, str]:
+_OPTICAL_TOPIC_RULES = (
+    ("光通信系统与相干传输", re.compile(
+        r"\b(?:coherent\s+optical|optical\s+(?:fiber|fibre)\s+(?:communication|communications|transmission|transport)|"
+        r"optical\s+transmission\s+systems?|fiber[- ]optic\s+communication|wavelength[- ]division\s+multiplexing|"
+        r"PAM[- ]?[248]|IM\s*/\s*DD|optical\s+interconnects?|datacenter\s+optics)\b", re.I)),
+    ("硅光与光子集成电路", re.compile(
+        r"\b(?:silicon\s+photonics?|SiPh|photonic\s+integrated\s+circuits?|"
+        r"photonic\s+integration|integrated\s+photonics?|silicon\s+nitride\s+photonics?|Si3N4)\b", re.I)),
+    ("激光器/调制器与光电器件", re.compile(
+        r"\b(?:lasers?|laser\s+diodes?|modulators?|photodetectors?|photodiodes?|"
+        r"VCSELs?|DFB|avalanche\s+photodiodes?|optical\s+amplifiers?)\b", re.I)),
+)
+
+
+def classify_with_reason(title: str, doc_type: str = "", pack: str = "ic") -> Tuple[str, str]:
     norm = normalize_title(title)
     if not norm:
         return FALLBACK_CATEGORY, "empty"
@@ -384,6 +402,12 @@ def classify_with_reason(title: str, doc_type: str = "") -> Tuple[str, str]:
     for pat in _EDITORIAL_PATTERNS:
         if pat.search(norm):
             return "编辑部/索引/更正/评论", f"editorial:{pat.pattern}"
+
+    if pack in ("optics_core", "optics_broad"):
+        for category, pattern in _OPTICAL_TOPIC_RULES:
+            if pattern.search(norm):
+                return category, f"optics:{pattern.pattern}"
+        return "通用光学与基础光子学", "optics_fallback"
 
     head, before_for, full = _split_clauses(norm)
 
@@ -423,5 +447,5 @@ def classify_with_reason(title: str, doc_type: str = "") -> Tuple[str, str]:
     return FALLBACK_CATEGORY, "unmatched"
 
 
-def classify_title(title: str, doc_type: str = "") -> str:
-    return classify_with_reason(title, doc_type=doc_type)[0]
+def classify_title(title: str, doc_type: str = "", pack: str = "ic") -> str:
+    return classify_with_reason(title, doc_type=doc_type, pack=pack)[0]

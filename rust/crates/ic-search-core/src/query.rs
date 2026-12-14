@@ -1,4 +1,4 @@
-use crate::text::{SI, UNITS, compound_pair, equivalent_rates};
+use crate::text::{SI, UNITS, compound_pair, equivalent_rates, plain_title};
 use crate::{Paper, fold, normalize, storage::Row};
 use regex::{Regex, RegexBuilder, escape};
 use serde_json::Value;
@@ -30,7 +30,7 @@ pub(crate) struct Text<'a> {
 
 impl Fields {
     pub fn new(p: &Paper) -> Self {
-        let title = normalize(&p.title, true);
+        let title = normalize(&plain_title(&p.title), true);
         let authors = fold(&p.authors.join("; "));
         let aff = normalize(&p.norm_affiliation, false);
         let raw_aff = normalize(&p.affiliation, false);
@@ -301,7 +301,9 @@ impl Expr {
             Self::Atom(Atom::Year(lo, hi)) => (*lo..=*hi).contains(&p.year),
             Self::Atom(Atom::Venue(key)) => {
                 if let Some(alias) = rules["venueYearAliases"].get(key) {
-                    return alias["venue"] == p.venue
+                    let venue_matches = alias["venue"] == p.venue
+                        || includes(&alias["venues"], &p.venue);
+                    return venue_matches
                         && u64::from(p.year) >= alias["minYear"].as_u64().unwrap_or(0)
                         && u64::from(p.year) <= alias["maxYear"].as_u64().unwrap_or(9999);
                 }

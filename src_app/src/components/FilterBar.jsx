@@ -1,10 +1,9 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'framer-motion'
 import { CMSFilterTabs, MultiSelectCombobox, SmartToggleSwitch } from '../vendor_dakota/index.js'
-import { QUICK_PRESETS, applyPresetToggle, isPresetActive, formatDocTypeLabel, formatVolTypeLabel } from '../lib/paperEngine.js'
+import { activeQuickPresets, applyPresetToggle, isPresetActive, formatDocTypeLabel, formatVolTypeLabel } from '../lib/paperEngine.js'
 import { Chevron } from './ChoiceMenu.jsx'
 
-const presets = QUICK_PRESETS.filter(p => p.kind === 'subtags')
 const scopeOptions = [
   { value: 'all', label: '含会议议程' },
   { value: 'published', label: '仅出版题录' },
@@ -79,7 +78,8 @@ function SourceFilters({ filters, groups, activeGroup, venues, facets, update, p
   </div>
 }
 
-function ResearchFilters({ filters, update, topicItems, subtagItems, toggleTopic }) {
+function ResearchFilters({ filters, update, topicItems, subtagItems, toggleTopic, activePacks }) {
+  const presets = activeQuickPresets(activePacks).filter(p => p.kind === 'subtags')
   return <>
     <Row label="常用方向">
       <div data-testid="ic-presets">
@@ -287,7 +287,7 @@ export function FilterBar({ filters: f, setFilters, venues, groups, activeGroup,
               venues={venues} facets={facets} update={update}
               packs={packs} activePacks={activePacks} onPackChange={onPackChange} />}
             {panel === 'topics' && <ResearchFilters filters={f} update={update}
-              topicItems={topicItems} subtagItems={subtagItems} toggleTopic={toggleTopic} />}
+              topicItems={topicItems} subtagItems={subtagItems} toggleTopic={toggleTopic} activePacks={activePacks} />}
             {panel === 'years' && <YearFilters range={f.yearRange} onYears={onYears} />}
             {panel === 'records' && <RecordFilters filters={f} update={update} facets={facets} db={db} />}
             {panel === 'more' && <>

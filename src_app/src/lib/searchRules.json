@@ -456,6 +456,196 @@
         "energy harvesting",
         "energy harvester"
       ]
+    ],
+    [
+      [
+        "硅光"
+      ],
+      [
+        "silicon photonics",
+        "SiPh"
+      ]
+    ],
+    [
+      [
+        "共封装光学"
+      ],
+      [
+        "co-packaged optics",
+        "CPO"
+      ]
+    ],
+    [
+      [
+        "铌酸锂"
+      ],
+      [
+        "TFLN",
+        "lithium niobate",
+        "LiNbO3"
+      ]
+    ],
+    [
+      [
+        "微环"
+      ],
+      [
+        "microring",
+        "micro-ring",
+        "ring modulator"
+      ]
+    ],
+    [
+      [
+        "马赫曾德尔"
+      ],
+      [
+        "Mach-Zehnder",
+        "MZM"
+      ]
+    ],
+    [
+      [
+        "相干光通信"
+      ],
+      [
+        "coherent optical",
+        "coherent transmission"
+      ]
+    ],
+    [
+      [
+        "光频梳"
+      ],
+      [
+        "frequency comb",
+        "microcomb",
+        "micro-comb"
+      ]
+    ],
+    [
+      [
+        "光互连"
+      ],
+      [
+        "optical interconnect",
+        "photonic interconnect"
+      ]
+    ],
+    [
+      [
+        "光纤激光器"
+      ],
+      [
+        "fiber laser",
+        "fibre laser"
+      ]
+    ],
+    [
+      [
+        "超表面"
+      ],
+      [
+        "metasurface",
+        "meta-surface"
+      ]
+    ],
+    [
+      [
+        "量子光学"
+      ],
+      [
+        "quantum optics",
+        "quantum photonics"
+      ]
+    ],
+    [
+      [
+        "C波段"
+      ],
+      [
+        "C-band",
+        "1550nm",
+        "1550 nm"
+      ]
+    ],
+    [
+      [
+        "O波段"
+      ],
+      [
+        "O-band",
+        "1310nm",
+        "1310 nm"
+      ]
+    ],
+    [
+      [
+        "光电探测器"
+      ],
+      [
+        "photodetector",
+        "photodiode",
+        "APD"
+      ]
+    ],
+    [
+      [
+        "激光器"
+      ],
+      [
+        "laser",
+        "VCSEL",
+        "DFB"
+      ]
+    ],
+    [
+      [
+        "微波光子"
+      ],
+      [
+        "microwave photonics"
+      ]
+    ],
+    [
+      [
+        "100G"
+      ],
+      [
+        "100 Gb/s",
+        "100 Gbit/s",
+        "100Gb/s"
+      ]
+    ],
+    [
+      [
+        "200G"
+      ],
+      [
+        "200 Gb/s",
+        "200 Gbit/s",
+        "200Gb/s"
+      ]
+    ],
+    [
+      [
+        "400G"
+      ],
+      [
+        "400 Gb/s",
+        "400 Gbit/s",
+        "400Gb/s"
+      ]
+    ],
+    [
+      [
+        "800G"
+      ],
+      [
+        "800 Gb/s",
+        "800 Gbit/s",
+        "800Gb/s"
+      ]
     ]
   ],
   "routing": {
@@ -609,10 +799,103 @@
     ],
     "JMW": [
       "jmw"
+    ],
+    "JLT": [
+      "jlt",
+      "journal of lightwave technology",
+      "j lightwave technol"
+    ],
+    "PTL": [
+      "ptl",
+      "lpt",
+      "photonics technology letters"
+    ],
+    "JSTQE": [
+      "jstqe",
+      "journal of selected topics in quantum electronics"
+    ],
+    "JOCN": [
+      "jocn",
+      "journal of optical communications and networking"
+    ],
+    "JQE": [
+      "jqe",
+      "journal of quantum electronics"
+    ],
+    "PJ": [
+      "pj",
+      "jphot",
+      "ieee photonics journal"
+    ],
+    "Optica": [
+      "optica",
+      "optica journal"
+    ],
+    "PRJ": [
+      "prj",
+      "photonics research"
+    ],
+    "NatPhoton": [
+      "natphoton",
+      "nature-photonics",
+      "nature photonics"
+    ],
+    "OFC": [
+      "ofc",
+      "optical fiber communication conference",
+      "nfoec"
+    ],
+    "ECOC": [
+      "ecoc",
+      "european conference on optical communication"
+    ],
+    "SiPhotonics": [
+      "siphotonics",
+      "gfp",
+      "ieee gfp",
+      "ieee silicon photonics conference"
+    ],
+    "OIP": [
+      "oip",
+      "oi",
+      "oic",
+      "optical interconnects and photonics"
+    ],
+    "MWP": [
+      "mwp",
+      "microwave photonics"
+    ],
+    "OE": [
+      "oe",
+      "optics express",
+      "opex"
+    ],
+    "OL": [
+      "ol",
+      "optics letters"
+    ],
+    "CLEO": [
+      "cleo",
+      "conference on lasers and electro-optics",
+      "cleo-all"
+    ],
+    "CLEO-EU": [
+      "cleo-eu",
+      "cleo-europe",
+      "cleoe-eqec"
+    ],
+    "CLEO-PR": [
+      "cleo-pr",
+      "cleo pacific rim"
     ]
   },
   "venueAutoExclude": [
-    "mtt"
+    "mtt",
+    "oe",
+    "oi",
+    "oip",
+    "ol",
+    "pj"
   ],
   "venueYearAliases": {
     "esscirc": {
@@ -627,6 +910,18 @@
     "mwtl": {
       "venue": "MWCL",
       "minYear": 2023
+    },
+    "gfp": {
+      "venue": "SiPhotonics",
+      "minYear": 2004,
+      "maxYear": 2023
+    },
+    "cleo-all": {
+      "venues": [
+        "CLEO",
+        "CLEO-EU",
+        "CLEO-PR"
+      ]
     }
   },
   "analytics": {
@@ -681,6 +976,18 @@
       },
       "滤波器": {
         "short": "滤波器"
+      },
+      "光通信系统与相干传输": {
+        "short": "光通信 / 相干"
+      },
+      "硅光与光子集成电路": {
+        "short": "硅光 / PIC"
+      },
+      "激光器/调制器与光电器件": {
+        "short": "激光 / 光电器件"
+      },
+      "通用光学与基础光子学": {
+        "short": "通用光学 / 光子"
       }
     },
     "topicOrder": [
@@ -700,7 +1007,11 @@
       "控制/动力学与系统理论",
       "信号/图像与通信算法",
       "其他/待归类",
-      "编辑部/索引/更正/评论"
+      "编辑部/索引/更正/评论",
+      "光通信系统与相干传输",
+      "硅光与光子集成电路",
+      "激光器/调制器与光电器件",
+      "通用光学与基础光子学"
     ],
     "excludedAffiliations": [
       "",
@@ -909,6 +1220,196 @@
           "isJournal": false,
           "bib": "IEEE Asian Solid-State Circuits Conference (A-SSCC)",
           "ieee": "in Proc. IEEE Asian Solid-State Circuits Conf. (A-SSCC),"
+        }
+      }
+    ],
+    "JLT": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE/Optica Journal of Lightwave Technology",
+          "ieee": "IEEE/Optica J. Lightwave Technol.,"
+        }
+      }
+    ],
+    "PTL": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Photonics Technology Letters",
+          "ieee": "IEEE Photon. Technol. Lett.,"
+        }
+      }
+    ],
+    "JSTQE": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Journal of Selected Topics in Quantum Electronics",
+          "ieee": "IEEE J. Sel. Topics Quantum Electron.,"
+        }
+      }
+    ],
+    "JOCN": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "Journal of Optical Communications and Networking",
+          "ieee": "J. Opt. Commun. Netw.,"
+        }
+      }
+    ],
+    "JQE": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Journal of Quantum Electronics",
+          "ieee": "IEEE J. Quantum Electron.,"
+        }
+      }
+    ],
+    "PJ": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Photonics Journal",
+          "ieee": "IEEE Photon. J.,"
+        }
+      }
+    ],
+    "Optica": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "Optica",
+          "ieee": "Optica,"
+        }
+      }
+    ],
+    "PRJ": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "Photonics Research",
+          "ieee": "Photon. Res.,"
+        }
+      }
+    ],
+    "NatPhoton": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "Nature Photonics",
+          "ieee": "Nat. Photonics,"
+        }
+      }
+    ],
+    "OE": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "Optics Express",
+          "ieee": "Opt. Express,"
+        }
+      }
+    ],
+    "OL": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "Optics Letters",
+          "ieee": "Opt. Lett.,"
+        }
+      }
+    ],
+    "OFC": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "Optical Fiber Communication Conference",
+          "ieee": "in Proc. Optical Fiber Communication Conf.,"
+        }
+      }
+    ],
+    "ECOC": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "European Conference on Optical Communication",
+          "ieee": "in Proc. Eur. Conf. Opt. Commun.,"
+        }
+      }
+    ],
+    "SiPhotonics": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "IEEE Silicon Photonics Conference",
+          "ieee": "in Proc. IEEE Silicon Photonics Conf.,"
+        }
+      }
+    ],
+    "OIP": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "IEEE Optical Interconnects and Photonics",
+          "ieee": "in Proc. IEEE Optical Interconnects Photon. Conf.,"
+        }
+      }
+    ],
+    "MWP": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "IEEE International Topical Meeting on Microwave Photonics",
+          "ieee": "in Proc. IEEE Int. Top. Meeting Microw. Photon.,"
+        }
+      }
+    ],
+    "CLEO": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "Conference on Lasers and Electro-Optics",
+          "ieee": "in Proc. Conf. Lasers Electro-Optics (CLEO),"
+        }
+      }
+    ],
+    "CLEO-EU": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "CLEO/Europe–EQEC European Conference",
+          "ieee": "in Proc. CLEO/Europe–EQEC,"
+        }
+      }
+    ],
+    "CLEO-PR": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "Conference on Lasers and Electro-Optics Pacific Rim",
+          "ieee": "in Proc. Conf. Lasers Electro-Optics Pacific Rim,"
         }
       }
     ]

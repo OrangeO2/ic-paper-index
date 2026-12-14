@@ -613,7 +613,7 @@ impl SearchEngine {
             .filter_map(Value::as_str)
             .collect::<HashSet<_>>();
         let terms = |title: &str| {
-            let title = normalize(title, true);
+            let title = normalize(&text::plain_title(title), true);
             let mut seen = HashSet::new();
             title
                 .split(|ch: char| !ch.is_ascii_lowercase())

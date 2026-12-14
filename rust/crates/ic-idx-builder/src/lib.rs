@@ -451,20 +451,21 @@ mod tests {
             .to_path_buf();
         let index = build_from_repo(&root, &root.join("src_app/src/lib/searchRules.json")).unwrap();
         assert_eq!(
-            index
-                .packs
-                .iter()
-                .map(|pack| pack.count as usize)
-                .sum::<usize>(),
-            73_084
+            index.packs.iter().map(|pack| pack.count as usize).sum::<usize>(),
+            344_864
         );
         assert_eq!(
             index
                 .packs
                 .iter()
-                .map(|pack| pack.id.as_str())
-                .collect::<HashSet<_>>(),
-            HashSet::from(["ic", "rf"])
+                .map(|pack| (pack.id.as_str(), pack.count as usize))
+                .collect::<HashMap<_, _>>(),
+            HashMap::from([
+                ("ic", 48_278),
+                ("rf", 24_806),
+                ("optics_core", 96_599),
+                ("optics_broad", 175_181),
+            ])
         );
     }
 

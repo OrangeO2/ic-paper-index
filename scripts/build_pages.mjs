@@ -42,7 +42,11 @@ export async function buildPages(write) {
     const cargoBin = process.platform === 'win32'
       ? path.join(process.env.USERPROFILE, '.cargo', 'bin')
       : ''
-    const env = { ...process.env, PATH: cargoBin ? cargoBin + path.delimiter + process.env.PATH : process.env.PATH }
+    const env = {
+      ...process.env,
+      PATH: cargoBin ? cargoBin + path.delimiter + process.env.PATH : process.env.PATH,
+      CARGO_TARGET_DIR: path.join(temp, 'cargo-target'),
+    }
     const run = (command, args) => execFileSync(command, args, {
       cwd: root, env, stdio: 'inherit', windowsHide: true,
     })

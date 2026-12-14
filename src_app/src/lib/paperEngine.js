@@ -29,6 +29,10 @@ export const QUICK_PRESETS = [
   { id: 'antenna', label: '天线 / 微波无源', kind: 'subtags', subtags: ['天线 / 阵列天线', '波导 / SIW / 传输线', '微波滤波器 / 双工器', '耦合器 / 功分器 / 巴伦', '超材料 / 超表面 / RIS'] },
   { id: 'cim', label: '存内计算 / AI', kind: 'subtags', subtags: ['存内计算 / CIM', 'AI / 神经网络加速'] },
   { id: 'vlsidev', label: '先进器件 / 3D封装', kind: 'subtags', subtags: ['先进晶体管 / 二维 / 铁电', 'Chiplet / 3D-IC / 封装'] },
+  { id: 'optics_cpo', label: '硅光 / CPO', kind: 'subtags', packs: ['optics_core'], subtags: ['硅光 / SiPh', 'CPO / 共封装光学'] },
+  { id: 'optics_coherent', label: '相干 / PAM4', kind: 'subtags', packs: ['optics_core'], subtags: ['相干光通信', 'IM/DD / PAM4 光链路'] },
+  { id: 'optics_device', label: '激光器 / 调制器', kind: 'subtags', packs: ['optics_core', 'optics_broad'], subtags: ['激光器 / DFB / VCSEL', '马赫曾德尔 / MZM', '微环调制器 / MRM'] },
+  { id: 'optics_comb', label: '光频梳 / 光计算', kind: 'subtags', packs: ['optics_core', 'optics_broad'], subtags: ['光频梳 / Microcomb', '光计算 / 光神经网络'] },
   { id: 'recent3', label: '近三年', kind: 'years', range: [2024, 2026] },
 ]
 
@@ -106,10 +110,30 @@ export const VENUE_ABBR = {
   TMTT: 'IEEE Trans. Microw. Theory Techn.',
   MWCL: 'IEEE MWCL / MWTL',
   JMW: 'IEEE J. Microw.',
+  JLT: 'IEEE/Optica J. Lightwave Technol.',
+  PTL: 'IEEE Photon. Technol. Lett.',
+  JSTQE: 'IEEE J. Sel. Topics Quantum Electron.',
+  JOCN: 'J. Opt. Commun. Netw.',
+  JQE: 'IEEE J. Quantum Electron.',
+  PJ: 'IEEE Photon. J.',
+  Optica: 'Optica',
+  PRJ: 'Photon. Res.',
+  NatPhoton: 'Nat. Photonics',
+  OFC: 'Optical Fiber Commun. Conf.',
+  ECOC: 'Eur. Conf. Opt. Commun.',
+  SiPhotonics: 'IEEE Silicon Photonics Conf.',
+  OIP: 'IEEE Optical Interconnects Photon.',
+  MWP: 'IEEE Int. Top. Meeting Microw. Photon.',
+  OE: 'Opt. Express',
+  OL: 'Opt. Lett.',
+  CLEO: 'Conf. Lasers Electro-Optics',
+  'CLEO-EU': 'CLEO/Europe–EQEC',
+  'CLEO-PR': 'CLEO Pacific Rim',
 }
 
 export const JOURNAL_VENUES = new Set([
   'JSSC', 'OJ-SSCS', 'TCAS-I', 'TCAS-II', 'TMTT', 'MWCL', 'JMW',
+  'JLT', 'PTL', 'JSTQE', 'JOCN', 'JQE', 'PJ', 'Optica', 'PRJ', 'NatPhoton', 'OE', 'OL',
 ])
 
 export const VENUE_COLOR_FALLBACK = {
@@ -128,6 +152,15 @@ export const VENUE_COLOR_FALLBACK = {
   TMTT: '#DC2626',
   MWCL: '#EA580C',
   JMW: '#E11D48',
+  JLT: '#0369A1', PTL: '#0284C7', JSTQE: '#0891B2', JOCN: '#0E7490', JQE: '#1D4ED8',
+  PJ: '#2563EB', Optica: '#4F46E5', PRJ: '#6366F1', NatPhoton: '#7C3AED',
+  OFC: '#047857', ECOC: '#059669', SiPhotonics: '#10B981', OIP: '#0D9488', MWP: '#14B8A6',
+  OE: '#9333EA', OL: '#A855F7', CLEO: '#D97706', 'CLEO-EU': '#EA580C', 'CLEO-PR': '#F59E0B',
+}
+
+export function activeQuickPresets(activePacks = []) {
+  const enabled = new Set(activePacks)
+  return QUICK_PRESETS.filter(preset => !preset.packs || preset.packs.some(pack => enabled.has(pack)))
 }
 
 export const VENUE_ALIAS_MAP = { ...rules.venueAliases }
@@ -1518,7 +1551,7 @@ function matchAtom(paper, atom, defaultScope) {
   }
   if (atom.kind === 'venue') {
     const renamed = Object.hasOwn(rules.venueYearAliases, atom.norm) && rules.venueYearAliases[atom.norm]
-    if (renamed) return paper.venue === renamed.venue &&
+    if (renamed) return (renamed.venue ? paper.venue === renamed.venue : renamed.venues.includes(paper.venue)) &&
       paper.year >= (renamed.minYear ?? -Infinity) && paper.year <= (renamed.maxYear ?? Infinity)
     return paper._venueL === atom.norm || paper._venueAliases.includes(atom.norm)
   }

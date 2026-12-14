@@ -5,6 +5,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 from threading import Thread
+import time
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -20,8 +21,10 @@ def wait_for_corpus(page):
     page.wait_for_function("""() => {
         const manifest = window.PAPERS_MANIFEST
         const diag = window.__EXPLORER_DIAG__
-        return diag && manifest.shards.filter(s => diag.activePacks.includes(s.pack))
-            .reduce((n, s) => n + s.count, 0) === diag.corpusTotal
+        const expected = manifest.shards.filter(s => diag?.activePacks.includes(s.pack)).length
+        return diag && expected > 0 && diag.shardsLoaded === diag.shardsTotal &&
+            diag.shardsTotal === expected && manifest.shards.filter(s => diag.activePacks.includes(s.pack))
+                .reduce((n, s) => n + s.count, 0) === diag.corpusTotal
     }""", timeout=120000)
 
 
@@ -34,7 +37,7 @@ def verify_all_rows(page, fetch_rows=False):
     }""")
     page.wait_for_function("""expected =>
         window.__PAPER_EXPLORER__?.getAllRowCount() === expected""", arg=expected, timeout=120000)
-    if fetch_rows or page.url.startswith("file:"):
+    if fetch_rows:
         assert page.evaluate("""async expected => {
             const rows = await window.__PAPER_EXPLORER__.getAllRows()
             return rows.length === expected && rows.every(row => Boolean(row.doi))
@@ -73,6 +76,9 @@ def verify(ctx):
     a = visit(ctx, "ISSCC+2025+SAR+ADC")
     expected_backend = "js" if args.url.startswith("file:") else "wasm"
     assert a.evaluate("__EXPLORER_DIAG__.engineBackend") == expected_backend
+    assert set(a.evaluate("__EXPLORER_DIAG__.activePacks")) == {"ic", "rf"}
+    verify_all_rows(a, fetch_rows=True)
+    assert a.evaluate("__EXPLORER_DIAG__.localRowCacheLength") == (0 if expected_backend == "wasm" else 73084)
     b = visit(ctx, "JSSC+2024+LDO")
     assert a.evaluate("__EXPLORER_DIAG__.baseTotal") > 0
     expect(a.get_by_test_id("results-count")).to_contain_text(
@@ -164,6 +170,7 @@ def verify(ctx):
 
 
 def verify_packs(browser, url):
+    expected_backend = "js" if url.startswith("file:") else "wasm"
     ctx = browser.new_context(locale="zh-CN", reduced_motion="reduce")
     ctx.add_init_script("""window.__workerStarts = 0
         const OriginalWorker = window.Worker
@@ -206,7 +213,38 @@ def verify_packs(browser, url):
     verify_all_rows(page)
     assert page.evaluate("window.__workerStarts") == 1
     assert page.evaluate("JSON.parse(localStorage.getItem('ic-paper-index:packs'))") == ["ic"]
+    page.get_by_test_id("pack-rf").click()
+    page.wait_for_function("__EXPLORER_DIAG__.activePacks.includes('rf')")
+    for pack in ["optics_core", "optics_broad"]:
+        page.get_by_test_id("pack-" + pack).click()
+        page.wait_for_function("pack => __EXPLORER_DIAG__.activePacks.includes(pack)", arg=pack)
+        wait_for_corpus(page)
+        verify_all_rows(page)
+        assert page.evaluate("window.__workerStarts") == 1
+        if url.startswith(("http://", "https://")):
+            assert any("/data/packs/" + pack + "." in path and path.endswith(".icidx") for path in requests)
+    assert set(page.evaluate("__EXPLORER_DIAG__.activePacks")) == {"ic", "rf", "optics_core", "optics_broad"}
+    assert page.evaluate("__PAPER_EXPLORER__.getAllRowCount()") == 344864
+    assert page.evaluate("__EXPLORER_DIAG__.localRowCacheLength") == (0 if url.startswith(("http://", "https://")) else 344864)
+    if url.startswith(("http://", "https://")):
+        assert page.evaluate("__EXPLORER_DIAG__.engineBackend") == "wasm"
     field = page.get_by_label("搜索论文", exact=True)
+    query_start = time.perf_counter()
+    field.fill("CPO")
+    page.wait_for_function("__EXPLORER_DIAG__?.query === 'CPO' && __EXPLORER_DIAG__.filteredCount > 0")
+    query_wall_ms = (time.perf_counter() - query_start) * 1000
+    perf = page.evaluate("""() => ({
+        total: __EXPLORER_DIAG__.corpusTotal,
+        count: __EXPLORER_DIAG__.filteredCount,
+        engineMs: __EXPLORER_DIAG__.lastQueryMs,
+        wasmBytes: __EXPLORER_DIAG__.wasmMemoryBytes,
+        jsHeapBytes: performance.memory?.usedJSHeapSize || 0,
+    })""")
+    print(f"{expected_backend.upper()} all-pack corpus={perf['total']:,}, CPO={perf['count']:,}, "
+          f"query+facets={perf['engineMs']:.1f} ms engine / {query_wall_ms:.1f} ms UI, "
+          f"JS heap={perf['jsHeapBytes'] / 1048576:.1f} MiB, WASM memory={perf['wasmBytes'] / 1048576:.1f} MiB")
+    if url.startswith(("http://", "https://")):
+        assert perf["wasmBytes"] > 0 and perf["jsHeapBytes"] > 0
     field.fill("ISSCC 2025 SAR ADC")
     page.wait_for_function("__EXPLORER_DIAG__?.query === 'ISSCC 2025 SAR ADC' && __EXPLORER_DIAG__.filteredCount === 11")
     assert page.evaluate("__EXPLORER_DIAG__.baseTotal") > 0
@@ -246,7 +284,51 @@ def verify_packs(browser, url):
             page.get_by_test_id("batch-bar").get_by_text("导出 JSON", exact=True).click()
         exported = json.loads(download.value.path().read_text(encoding="utf-8-sig"))
         assert len(exported["papers"]) == 1
+
+    optical_doi = "10.1364/ofc.2026.m1a.1"
+    follow("#packs=ic,rf&paper=" + optical_doi.replace("/", "%2F"),
+           "() => __EXPLORER_DIAG__.activePacks.includes('optics_core')")
+    expect(page.get_by_test_id("paper-detail-drawer")).to_be_visible()
+    page.wait_for_timeout(750)
+    expect(page.get_by_test_id("paper-detail-drawer")).to_be_visible()
+    assert page.evaluate("location.hash.toLowerCase()").endswith("10.1364%2fofc.2026.m1a.1")
+    assert page.title().endswith("OFC 2026")
+    follow("#packs=ic,rf&q=venue%3AOFC", "() => __EXPLORER_DIAG__.activePacks.includes('optics_core') && __EXPLORER_DIAG__.query === 'venue:OFC'")
     ctx.close()
+
+
+def verify_full_corpus(browser, url):
+    page = browser.new_page(locale="zh-CN", reduced_motion="reduce")
+    start = time.perf_counter()
+    page.goto(url + "#packs=ic,rf,optics_core,optics_broad", wait_until="domcontentloaded", timeout=120000)
+    wait_for_corpus(page)
+    verify_all_rows(page)
+    load_ms = (time.perf_counter() - start) * 1000
+    state = page.evaluate("""() => ({
+        backend: __EXPLORER_DIAG__.engineBackend,
+        rows: __PAPER_EXPLORER__.getAllRowCount(),
+        localRows: __EXPLORER_DIAG__.localRowCacheLength,
+        wasmBytes: __EXPLORER_DIAG__.wasmMemoryBytes,
+        jsHeapBytes: performance.memory?.usedJSHeapSize || 0,
+    })""")
+    assert state["rows"] == 344864
+    expected_backend = "js" if url.startswith("file:") else "wasm"
+    assert state["backend"] == expected_backend
+    assert state["localRows"] == (344864 if expected_backend == "js" else 0)
+    query_start = time.perf_counter()
+    page.get_by_label("搜索论文", exact=True).fill("CPO")
+    page.wait_for_function("__EXPLORER_DIAG__?.query === 'CPO' && __EXPLORER_DIAG__.filteredCount > 0")
+    query_wall_ms = (time.perf_counter() - query_start) * 1000
+    query = page.evaluate("""() => ({
+        count: __EXPLORER_DIAG__.filteredCount,
+        engineMs: __EXPLORER_DIAG__.lastQueryMs,
+        wasmBytes: __EXPLORER_DIAG__.wasmMemoryBytes,
+        jsHeapBytes: performance.memory?.usedJSHeapSize || 0,
+    })""")
+    print(f"{expected_backend.upper()} four-pack startup={load_ms:.1f} ms, rows={state['rows']:,}, "
+          f"CPO={query['count']:,}, query+facets={query['engineMs']:.1f} ms engine / {query_wall_ms:.1f} ms UI, "
+          f"JS heap={query['jsHeapBytes'] / 1048576:.1f} MiB, WASM memory={query['wasmBytes'] / 1048576:.1f} MiB")
+    page.close()
 
 
 def verify_legacy(browser, url):
@@ -367,6 +449,7 @@ with sync_playwright() as api:
                 pages_url = f"http://127.0.0.1:{server.server_port}/"
                 if not args.url.startswith(("http://", "https://")):
                     verify_packs(browser, pages_url)
+                verify_full_corpus(browser, pages_url)
                 verify_legacy(browser, pages_url)
                 verify_wasm_parity(browser, pages_url)
                 verify_wasm_fallback(browser, pages_url)

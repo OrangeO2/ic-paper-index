@@ -5,6 +5,36 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 pub(crate) const UNITS: &str = "nm|um|mm|cm|ghz|mhz|khz|thz|hz|mv|uv|nv|kv|mw|uw|nw|kw|ma|ua|na|dbm|dbc|db|fs|ps|ns|us|msps|ms/s|ms|gb/s|gbps|mb/s|mbps|kb/s|kbps|tb/s|tbps|ts/s|tsps|gs/s|gsps|ks/s|ksps|s/s|b/s|fj|pj|nj|uj|w/mm|w/cm|tops|gops|ppm";
 pub(crate) const SI: &str = "uw mw nw kw ua ma na uv mv nv kv um nm mm cm ghz mhz khz thz hz db dbm dbc fs ps ns us ms fj pj nj uj ppm";
 
+pub(crate) fn plain_title(input: &str) -> String {
+    static FORMAT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\\(?:text|textit|hbox|mbox|mathrm|mathsf|mathbf|boldsymbol|bm|mathbb|mathcal|mathscr|cal|rm|left|right|displaystyle)\s*").unwrap()
+    });
+    static COMMAND: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\[A-Za-z]+").unwrap());
+    static DECIMAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"([0-9])\.\s+([0-9])").unwrap());
+
+    let mut value = input.to_owned();
+    for (command, symbol) in [
+        (r"\Delta", "Δ"), (r"\Sigma", "Σ"), (r"\lambda", "λ"),
+        (r"\mu", "μ"), (r"\Omega", "Ω"), (r"\sigma", "σ"),
+        (r"\alpha", "α"), (r"\beta", "β"), (r"\gamma", "γ"),
+        (r"\pi", "π"), (r"\phi", "φ"), (r"\theta", "θ"),
+        (r"\times", " × "), (r"\cdot", "·"), (r"\circ", "°"),
+        (r"\pm", "±"), (r"\sqrt", "√"), (r"\leq", "≤"),
+        (r"\geq", "≥"), (r"\Gamma", "Γ"), (r"\delta", "δ"),
+        (r"\tau", "τ"), (r"\epsilon", "ϵ"), (r"\varepsilon", "ε"),
+        (r"\kappa", "κ"), (r"\rho", "ρ"), (r"\ell", "ℓ"),
+        (r"\infty", "∞"), (r"\nabla", "∇"), (r"\sum", "∑"),
+    ] {
+        value = value.replace(command, symbol);
+    }
+    value = FORMAT.replace_all(&value, "").into_owned();
+    value = COMMAND.replace_all(&value, "").into_owned();
+    value = DECIMAL.replace_all(&value, "$1.$2").into_owned();
+    value.replace(['$', '{', '}'], "")
+}
+
 pub fn fold(input: &str) -> String {
     let mut result = String::with_capacity(input.len());
     for ch in input

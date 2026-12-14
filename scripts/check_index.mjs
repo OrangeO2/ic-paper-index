@@ -62,6 +62,14 @@ assert.equal(new Set(ids).size, ids.length)
 assert.equal(tech.length, db.meta.technicalTotal)
 assert.equal(db.venues.length, manifest.venueMeta.length)
 assert.deepEqual(db.venues, manifest.venueMeta.map(venue => venue.code))
+const legacyVenues = ['ISSCC', 'CICC', 'VLSI', 'VLSI-C', 'VLSI-T', 'RFIC', 'ESSERC', 'A-SSCC', 'JSSC',
+  'OJ-SSCS', 'TCAS-I', 'TCAS-II', 'TMTT', 'MWCL', 'JMW']
+assert.deepEqual(db.venues.slice(0, 15), legacyVenues)
+assert.equal(papers.filter(p => legacyVenues.includes(p.venue)).length, 73084)
+const rowsByPack = Object.fromEntries(manifest.packs.map(pack => [pack.id,
+  manifest.shards.filter(shard => shard.pack === pack.id).reduce((sum, shard) => sum + shard.count, 0)]))
+assert.deepEqual(rowsByPack, { ic: 48278, rf: 24806, optics_core: 96599, optics_broad: 175181 })
+assert.equal(Object.keys(manifest.meta.byVenue).length, 34)
 const agenda = papers.filter(p => p.section === 'agenda')
 const visible = [...tech, ...agenda]
 assert.deepEqual(doiSet(find('')), doiSet(visible))
@@ -99,6 +107,41 @@ for (const [q, predicate] of [
   ['proc:GaAs', p => p.process.includes('GaAs')],
   ['tag:WPT', p => p.subtags.includes('WPT / 无线供电')],
 ]) assert.deepEqual(doiSet(find(q)), doiSet(visible.filter(predicate)), q)
+const cleoSeries = new Set(['CLEO', 'CLEO-EU', 'CLEO-PR'])
+assert.deepEqual(doiSet(find('venue:cleo-all')), doiSet(visible.filter(p => cleoSeries.has(p.venue))))
+assert.deepEqual(doiSet(find('venue:gfp')), doiSet(visible.filter(p => p.venue === 'SiPhotonics' && p.year >= 2004 && p.year <= 2023)))
+assert.equal(find('venue:gfp').every(p => p.year >= 2004 && p.year <= 2023), true)
+assert.deepEqual(doiSet(find('venue:cleo-europe')), doiSet(visible.filter(p => p.venue === 'CLEO-EU')))
+assert.deepEqual(doiSet(find('venue:nature-photonics')), doiSet(visible.filter(p => p.venue === 'NatPhoton')))
+assert.ok(parseQuery('0.5 pJ/bit').positiveAtoms.every(atom => atom.kind !== 'venue'))
+assert.ok(parseQuery('O/E').positiveAtoms.every(atom => atom.kind !== 'venue'))
+assert.deepEqual(doiSet(find('venue:PJ')), doiSet(visible.filter(p => p.venue === 'PJ')))
+for (const query of ['硅光', 'CPO', '铌酸锂', '400G', '光频梳']) {
+  assert.ok(find(query).length, `optical translation ${query}`)
+}
+const opticalTags = ['CPO / 共封装光学', '硅光 / SiPh', 'TFLN / 铌酸锂', '相干光通信',
+  'IM/DD / PAM4 光链路', '微环调制器 / MRM', '马赫曾德尔 / MZM', '激光器 / DFB / VCSEL',
+  '光电探测器 / PD / APD', '光频梳 / Microcomb', '光计算 / 光神经网络',
+  '光纤放大器 / EDFA / SOA', '光纤传感 / 光栅', '量子光子 / 单光子']
+for (const tag of opticalTags) assert.ok(papers.some(p => p.subtags.includes(tag)), `optical subtag ${tag}`)
+const opticalCodes = new Set(manifest.venueMeta.filter(meta => meta.pack.startsWith('optics_')).map(meta => meta.code))
+const optical800nm = papers.filter(p => opticalCodes.has(p.venue) && /\b800\s*-?\s*nm\b/i.test(p.titlePlain))
+assert.ok(optical800nm.length > 0)
+assert.ok(optical800nm.every(p => !p.process.includes('800nm')))
+for (const venue of ['Optica', 'PRJ', 'NatPhoton', 'OE', 'OL', 'ECOC', 'OFC', 'CLEO', 'CLEO-EU', 'CLEO-PR']) {
+  const paper = papers.find(p => p.venue === venue && !p.arnumber && p.hasDoi)
+  if (!paper) continue
+  assert.equal(paper.ieeeUrl, '')
+  assert.match(paper.doiUrl, /^https:\/\/doi\.org\//)
+  assert.doesNotMatch(paperToBibTeX(paper), /ieeexplore\.ieee\.org/)
+  assert.doesNotMatch(toIEEECitation(paper), /ieeexplore\.ieee\.org/)
+  assert.ok(toIEEECitation(paper).includes(paper.doi))
+}
+for (const venue of manifest.venueMeta.filter(meta => opticalCodes.has(meta.code))) {
+  assert.ok(manifest.shards.some(shard => shard.venue === venue.code && shard.pack === venue.pack))
+  assert.ok(manifest.venueMeta.find(meta => meta.code === venue.code).doiPrefixes.length)
+  assert.ok((await import('../src_app/src/lib/searchRules.json', { with: { type: 'json' } })).default.citationVenues[venue.code])
+}
 function single(q) {
   const rows = find(q)
   assert.equal(rows.length, 1, q)
@@ -261,6 +304,11 @@ const parityInputs = [
   { query: 'amplifier NOT title:CMOS', packs: ['rf'], venues: ['TMTT'], yearRange: [2020, 2026], sort: 'title:asc' },
   { query: '', packs: ['ic'], venues: ['ISSCC', 'JSSC'], subtags: ['SAR ADC'], sort: 'year:asc' },
   { query: 'rectifier', scope: 'title', sort: 'year:desc' },
+  { query: 'CPO', packs: ['optics_core'] },
+  { query: 'venue:gfp', packs: ['optics_core'], sort: 'year:desc' },
+  { query: 'title:"800 nm"', packs: ['optics_core'], sort: 'year:asc' },
+  { query: 'title:"frequency comb"', packs: ['optics_core'] },
+  { query: 'venue:cleo-all year:2026 title:laser', packs: ['optics_broad'], sort: 'title:asc' },
 ]
 const relatedInputs = ['10.1109/JSSC.2016.2517119', keys[0]]
 const rowsForPacks = (rows, packs) => rows.filter(row => packs.includes(venuePacks.get(row.venue)))

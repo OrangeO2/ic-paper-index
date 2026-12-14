@@ -78,7 +78,9 @@ const VENUE_GROUP_DEFS = [
   { id: 'VLSI', label: 'VLSI 系列', match: (m) => ['VLSI', 'VLSI-C', 'VLSI-T'].includes(m.code) },
   { id: 'RFMW', label: '射频 / 微波', match: (m) => m.pack === 'rf' },
   { id: 'CAS', label: '电路与系统', match: (m) => ['TCAS-I', 'TCAS-II'].includes(m.code) },
-  { id: 'OPTICS', label: '光学', match: (m) => m.pack === 'optics_core' || m.pack === 'optics_broad' },
+  { id: 'OPTICS_CORE', label: '光通信与硅光', match: (m) => m.pack === 'optics_core' },
+  { id: 'OPTICS_BROAD', label: '泛光学刊会', match: (m) => m.pack === 'optics_broad' },
+  { id: 'CLEO', label: 'CLEO 系列', match: (m) => ['CLEO', 'CLEO-EU', 'CLEO-PR'].includes(m.code) },
 ]
 
 export default function App() {
@@ -329,6 +331,9 @@ export default function App() {
       recordScope: filters.recordScope,
       agendaCount: queryResult.facets?.agendaCount || 0,
       corpusTotal: activeTotal,
+      localRowCacheLength: allRows.length,
+      shardsLoaded,
+      shardsTotal,
       engineBackend,
       wasmMemoryBytes,
       baseTotal,
