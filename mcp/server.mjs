@@ -16,8 +16,10 @@ const defaults = createDefaultFilters()
 const year = z.int().min(defaults.yearRange[0]).max(defaults.yearRange[1])
 const id = z.union([z.string().trim().min(1), z.int().positive()])
   .describe('DOI、IEEE 文档号、doi.org 或 IEEE Xplore 完整链接、本站单篇链接或 recordId')
+const packByVenue = new Map(db.venueMeta.map(venue => [venue.code, venue.pack]))
 const filterFields = {
   query: z.string().trim().optional().describe('网页检索式，如 ISSCC 2025 SAR ADC、tag:WPT 或 aff:SJTU'),
+  packs: z.array(z.enum(db.packs.map(pack => pack.id))).optional().describe('按领域分包过滤，省略时检索全库'),
   venues: z.array(z.enum(db.venues)).optional(),
   topics: z.array(z.enum(db.topics)).optional(),
   subtags: z.array(z.enum(db.subtags)).optional(),
@@ -38,7 +40,9 @@ function queryIndex(args) {
   if (filters.yearRange[0] > filters.yearRange[1]) throw new Error('year_min 不能大于 year_max')
   filters.hideNonTech = !args.include_non_tech
   filters.recordScope = args.record_scope
-  const result = runQueryAndFacets(papers, filters, db, saved)
+  const packs = args.packs && new Set(args.packs)
+  const rows = packs ? papers.filter(paper => packs.has(packByVenue.get(paper.venue))) : papers
+  const result = runQueryAndFacets(rows, filters, db, saved)
   if (!result.parsedQuery.valid) throw new Error(result.parsedQuery.error)
   return result
 }

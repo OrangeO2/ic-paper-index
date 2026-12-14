@@ -11,7 +11,7 @@ Outputs:
   - `data/manifest.js`         (`window.PAPERS_MANIFEST = ...;`)
   - `data/venues/<shard>.js`   (`window.__PAPERS_SHARDS["<shard>"] = ...;`)
 
-Every single generated JS file is guaranteed < 4.5 MiB (auto-splitting large venues if needed),
+Every generated data shard is at most 4.2 MiB (splitting large venues on year boundaries),
 keeping Git commits lean and 100% compatible with both GitHub Pages and double-click `file://`.
 """
 
@@ -36,13 +36,25 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_LOCAL_CANON = REPO_ROOT.parent / "_ic_paper_index_src" / "data_canonical"
 DEFAULT_INPUT_DIR = DEFAULT_LOCAL_CANON if DEFAULT_LOCAL_CANON.exists() else (REPO_ROOT / "data_canonical")
 DEFAULT_OUT_DIR = REPO_ROOT / "data"
+SEARCH_RULES = REPO_ROOT / "src_app" / "src" / "lib" / "searchRules.json"
 
 MAX_SHARD_BYTES = int(4.2 * 1024 * 1024)  # 4.2 MiB hard ceiling (Git pre-commit is 5.0 MiB)
-SPLIT_TARGET_BYTES = int(3.7 * 1024 * 1024)  # split large venue if > 3.7 MiB
+SPLIT_TARGET_BYTES = int(3.5 * 1024 * 1024)
 
 YEAR_MIN = 2000
 YEAR_MAX = 2026
 YEARS = list(range(YEAR_MIN, YEAR_MAX + 1))
+
+PACKS = (
+    {"id": "ic", "label": "集成电路", "defaultEnabled": True},
+    {"id": "rf", "label": "射频 / 微波", "defaultEnabled": True},
+    {"id": "optics_core", "label": "光学核心刊", "defaultEnabled": False},
+    {"id": "optics_broad", "label": "光学扩展刊", "defaultEnabled": False},
+)
+
+# Inclusive windows keyed by slug, e.g. ((2000, 2015), (2016, 2021), (2022, 2026)).
+# Keep the configured bounds in the file name as new records fill out a window.
+SHARD_YEAR_BUCKETS: Dict[str, Tuple[Tuple[int, int], ...]] = {}
 
 # Ordered venue registry: defines display order, group, colors, aliases, citation metadata, and notes.
 VENUE_SPECS = (
@@ -55,7 +67,6 @@ VENUE_SPECS = (
         "abbr": "IEEE ISSCC",
         "fullName": "IEEE International Solid-State Circuits Conference",
         "color": "#18181B",
-        "aliases": ["isscc"],
         "omittedYears": [],
         "priority": 1,
         "note": "含官方 Tutorial 与 Short Course",
@@ -68,7 +79,6 @@ VENUE_SPECS = (
         "abbr": "IEEE CICC",
         "fullName": "IEEE Custom Integrated Circuits Conference",
         "color": "#52525B",
-        "aliases": ["cicc"],
         "omittedYears": [2016],
         "priority": 2,
         "note": "2016 年未举办（0 篇）；含官方 Tutorial",
@@ -81,7 +91,6 @@ VENUE_SPECS = (
         "abbr": "IEEE Symp. VLSI Technol. Circuits",
         "fullName": "IEEE Symposium on VLSI Technology and Circuits (2022–2026 合卷)",
         "color": "#0F766E",
-        "aliases": ["vlsi", "vlsi-merged", "vlsi-all"],
         "omittedYears": [],
         "priority": 4,
         "note": "2022 起 VLSI Circuits 与 VLSI Technology 合并为统一论文集",
@@ -94,7 +103,6 @@ VENUE_SPECS = (
         "abbr": "Symp. VLSI Circuits",
         "fullName": "IEEE Symposium on VLSI Circuits (2000–2021 电路卷)",
         "color": "#14B8A6",
-        "aliases": ["vlsi-c", "vlsic", "vlsi-all"],
         "omittedYears": [],
         "priority": 5,
         "note": "2000–2021 独立电路分卷（2022 起并入 VLSI）",
@@ -107,7 +115,6 @@ VENUE_SPECS = (
         "abbr": "Symp. VLSI Technol.",
         "fullName": "IEEE Symposium on VLSI Technology (2000–2021 工艺卷)",
         "color": "#0D9488",
-        "aliases": ["vlsi-t", "vlsit", "vlsi-all"],
         "omittedYears": [],
         "priority": 6,
         "note": "2000–2021 独立工艺器件分卷（2022 起并入 VLSI）",
@@ -115,12 +122,12 @@ VENUE_SPECS = (
     {
         "code": "RFIC",
         "slug": "rfic",
+        "pack": "rf",
         "group": "conference",
         "label": "RFIC",
         "abbr": "IEEE RFIC Symp.",
         "fullName": "IEEE Radio Frequency Integrated Circuits Symposium",
         "color": "#C2410C",
-        "aliases": ["rfic"],
         "omittedYears": [],
         "priority": 7,
         "note": "",
@@ -133,7 +140,6 @@ VENUE_SPECS = (
         "abbr": "IEEE ESSCIRC / ESSERC",
         "fullName": "IEEE European Solid-State Circuits / Electronics Research Conference",
         "color": "#7C3AED",
-        "aliases": ["esserc", "esscirc"],
         "omittedYears": [2020],
         "priority": 8,
         "note": "2000–2023 为 ESSCIRC（2020 因疫情停办），2024 起更名合并为 ESSERC",
@@ -146,7 +152,6 @@ VENUE_SPECS = (
         "abbr": "IEEE A-SSCC",
         "fullName": "IEEE Asian Solid-State Circuits Conference",
         "color": "#6D28D9",
-        "aliases": ["a-sscc", "asscc"],
         "omittedYears": [],
         "priority": 9,
         "note": "2005 年首届。2026 年仅收录官方口头报告议程，待正式出版。",
@@ -160,7 +165,6 @@ VENUE_SPECS = (
         "abbr": "IEEE J. Solid-State Circuits",
         "fullName": "IEEE Journal of Solid-State Circuits",
         "color": "#2563EB",
-        "aliases": ["jssc"],
         "omittedYears": [],
         "priority": 3,
         "note": "含 Early Access 与编辑部/勘误记录",
@@ -173,7 +177,6 @@ VENUE_SPECS = (
         "abbr": "IEEE Open J. Solid-State Circuits Soc.",
         "fullName": "IEEE Open Journal of the Solid-State Circuits Society",
         "color": "#3B82F6",
-        "aliases": ["oj-sscs", "ojsscs"],
         "omittedYears": [],
         "priority": 10,
         "note": "2021 年创刊；含 Early Access",
@@ -186,7 +189,6 @@ VENUE_SPECS = (
         "abbr": "IEEE Trans. Circuits Syst. I",
         "fullName": "IEEE Transactions on Circuits and Systems I: Regular Papers",
         "color": "#0284C7",
-        "aliases": ["tcas-i", "tcasi", "tcas1", "tcas-1"],
         "omittedYears": [],
         "priority": 11,
         "note": "2000–2003 为 Fundamental Theory & Applications，2004 起为 Regular Papers",
@@ -199,7 +201,6 @@ VENUE_SPECS = (
         "abbr": "IEEE Trans. Circuits Syst. II",
         "fullName": "IEEE Transactions on Circuits and Systems II: Express Briefs",
         "color": "#0EA5E9",
-        "aliases": ["tcas-ii", "tcasii", "tcas2", "tcas-2"],
         "omittedYears": [],
         "priority": 12,
         "note": "2000–2003 为 Analog & Digital Signal Processing，2004 起为 Express Briefs",
@@ -207,12 +208,12 @@ VENUE_SPECS = (
     {
         "code": "TMTT",
         "slug": "tmtt",
+        "pack": "rf",
         "group": "journal",
         "label": "TMTT",
         "abbr": "IEEE Trans. Microw. Theory Techn.",
         "fullName": "IEEE Transactions on Microwave Theory and Techniques",
         "color": "#DC2626",
-        "aliases": ["tmtt", "mtt"],
         "omittedYears": [],
         "priority": 13,
         "note": "含 Early Access",
@@ -220,12 +221,12 @@ VENUE_SPECS = (
     {
         "code": "MWCL",
         "slug": "mwcl",
+        "pack": "rf",
         "group": "journal",
         "label": "MWCL/MWTL",
         "abbr": "IEEE Microw. Wireless Technol. Lett.",
         "fullName": "IEEE Microwave and Wireless Components / Technology Letters",
         "color": "#EA580C",
-        "aliases": ["mwcl", "mwtl", "mgwl"],
         "omittedYears": [],
         "priority": 14,
         "note": "2000 为 MGWL，2001–2022 为 MWCL，2023 起更名 MWTL",
@@ -233,12 +234,12 @@ VENUE_SPECS = (
     {
         "code": "JMW",
         "slug": "jmw",
+        "pack": "rf",
         "group": "journal",
         "label": "JMW",
         "abbr": "IEEE J. Microw.",
         "fullName": "IEEE Journal of Microwaves",
         "color": "#E11D48",
-        "aliases": ["jmw"],
         "omittedYears": [],
         "priority": 15,
         "note": "2021 年创刊；含 Early Access",
@@ -1425,7 +1426,7 @@ def load_canonical_records(
         path = input_dir / f"{spec['slug']}.jsonl"
         if not path.exists():
             continue
-        active_venue_specs.append(spec)
+        first_record = len(records)
         source_meta.append({
             "venue": spec["code"],
             "slug": spec["slug"],
@@ -1460,7 +1461,7 @@ def load_canonical_records(
                 vol_type = str(r.get("vol_type") or "").strip()
                 pages = str(r.get("pages") or "").strip()
                 is_ea = 1 if r.get("is_ea") else 0
-                arnumber = str(r["arnumber"]).strip()
+                arnumber = str(r.get("arnumber") or "").strip()
                 if r["venue"] != venue or (arnumber and arnumber in seen_articles):
                     raise ValueError(f"Wrong venue or duplicate article {arnumber} in {path.name}:{line_no}")
                 url = r.get("url", "")
@@ -1473,7 +1474,8 @@ def load_canonical_records(
                     seen_articles.add(arnumber)
                     if not arnumber.isdigit() or not (doi.startswith("10.") or doi == "ieee:" + arnumber):
                         raise ValueError(f"Invalid IEEE article number in {path.name}:{line_no}")
-                elif not ((doi.startswith("epfl:") and url == "https://graphsearch.epfl.ch/en/publication/" + doi[5:])
+                elif not (re.fullmatch(r"10\.\d{4,9}/\S+", doi, re.ASCII)
+                          or (doi.startswith("epfl:") and url == "https://graphsearch.epfl.ch/en/publication/" + doi[5:])
                           or (doi.startswith("openalex:W") and url == "https://openalex.org/" + doi[9:])):
                     raise ValueError(f"Missing bibliographic link in {path.name}:{line_no}")
                 # A PP / 99 entry is not a final volume and issue. ISSCC also uses
@@ -1539,6 +1541,10 @@ def load_canonical_records(
                     "agendaSlot": r.get("agenda_slot"),
                     "candidateAff": r.get("candidate_aff"),
                 })
+        if len(records) > first_record:
+            active_venue_specs.append(spec)
+        else:
+            source_meta.pop()
 
     if not records:
         raise RuntimeError(f"No canonical JSONL files found in {input_dir}")
@@ -1660,6 +1666,41 @@ def _build_shard_payload(
     return js_text.encode("utf-8")
 
 
+def shard_parts(slug, rows, encode, target_bytes=SPLIT_TARGET_BYTES):
+    """Partition descending rows using whole years. Configured windows keep their names."""
+    windows = SHARD_YEAR_BUCKETS.get(slug)
+    if windows:
+        if any(lo > hi or (i and lo <= windows[i - 1][1]) for i, (lo, hi) in enumerate(windows)):
+            raise ValueError(f"Overlapping or invalid frozen windows for {slug}")
+        parts = [(lo, hi, [r for r in rows if lo <= r["year"] <= hi]) for lo, hi in windows]
+        if sum(len(part) for _, _, part in parts) != len(rows):
+            raise ValueError(f"Frozen windows do not cover all years for {slug}")
+        parts = [(lo, hi, part) for lo, hi, part in reversed(parts) if part]
+    else:
+        full = encode(slug, rows)
+        if len(full) <= target_bytes:
+            return [(slug, rows, full)]
+
+        def split(part, size):
+            lo, hi = part[-1]["year"], part[0]["year"]
+            if lo == hi or size <= target_bytes:
+                return [(lo, hi, part)]
+            mid = (lo + hi) // 2
+            cut = next(i for i, row in enumerate(part) if row["year"] <= mid)
+            result = []
+            for sub in (part[:cut], part[cut:]):
+                size = len(encode(f"{slug}_{sub[-1]['year']}_{sub[0]['year']}", sub))
+                result.extend(split(sub, size))
+            return result
+
+        parts = split(rows, len(full))
+    result = []
+    for lo, hi, part in parts:
+        sid = slug if len(parts) == 1 else f"{slug}_{lo}_{hi}"
+        result.append((sid, part, encode(sid, part)))
+    return result
+
+
 def build_and_write_shards(
     records: List[dict],
     source_meta: List[dict],
@@ -1698,28 +1739,11 @@ def build_and_write_shards(
         if not v_rows:
             continue
 
-        raw_bytes = _build_shard_payload(
-            slug, code, v_rows, v_idx, s_idx, vt_idx, dt_idx, tp_idx, st_idx, pr_idx
-        )
-        if len(raw_bytes) <= SPLIT_TARGET_BYTES:
-            parts = [(slug, v_rows, raw_bytes)]
-        else:
-            # Auto-split into N roughly equal chunks so every file stays well below 4.2 MiB
-            n_parts = max(2, (len(raw_bytes) // SPLIT_TARGET_BYTES) + 1)
-            chunk_sz = (len(v_rows) + n_parts - 1) // n_parts
-            parts = []
-            for pi in range(n_parts):
-                sub = v_rows[pi * chunk_sz: (pi + 1) * chunk_sz]
-                if not sub:
-                    continue
-                sid = f"{slug}_p{pi + 1}"
-                sb = _build_shard_payload(
-                    sid, code, sub, v_idx, s_idx, vt_idx, dt_idx, tp_idx, st_idx, pr_idx
-                )
-                parts.append((sid, sub, sb))
+        def encode(sid, part):
+            return _build_shard_payload(sid, code, part, v_idx, s_idx, vt_idx, dt_idx, tp_idx, st_idx, pr_idx)
 
-        for sid, sub_rows, sb in parts:
-            if len(sb) >= MAX_SHARD_BYTES:
+        for sid, sub_rows, sb in shard_parts(slug, v_rows, encode):
+            if len(sb) > MAX_SHARD_BYTES:
                 raise RuntimeError(
                     f"Shard {sid} size {len(sb):,} B exceeds hard ceiling {MAX_SHARD_BYTES:,} B!"
                 )
@@ -1730,6 +1754,8 @@ def build_and_write_shards(
             shard_entries.append({
                 "id": sid,
                 "venue": code,
+                "pack": spec.get("pack", "ic"),
+                "yearRange": [sub_rows[-1]["year"], sub_rows[0]["year"]],
                 "file": rel_path,
                 "count": len(sub_rows),
                 "bytes": len(sb),
@@ -1745,6 +1771,7 @@ def build_and_write_shards(
     # Build lightweight manifest summary
     by_venue_meta = {}
     venue_meta_out = []
+    venue_aliases = json.loads(SEARCH_RULES.read_text(encoding="utf-8"))["venueAliases"]
     for spec in active_specs:
         code = spec["code"]
         v_rows = by_slug.get(spec["slug"], [])
@@ -1765,20 +1792,26 @@ def build_and_write_shards(
         venue_meta_out.append({
             "code": code,
             "slug": spec["slug"],
+            "pack": spec.get("pack", "ic"),
             "group": spec["group"],
             "label": spec["label"],
             "abbr": spec["abbr"],
             "fullName": spec["fullName"],
             "color": spec["color"],
-            "aliases": spec["aliases"],
+            "aliases": venue_aliases.get(code, [code.lower()]),
+            "doiPrefixes": sorted(set(spec.get("doiPrefixes", ())) | {
+                match[0].lower() for r in v_rows
+                if (match := re.match(r"10\.\d{4,9}/[A-Za-z][A-Za-z0-9_-]*\.", r["doi"]))
+            }),
             "yearRange": [min(yrs), max(yrs)] if yrs else [YEAR_MIN, YEAR_MAX],
             "omittedYears": spec["omittedYears"],
             "note": spec["note"],
         })
 
     manifest = {
-        "schemaVersion": "2.2",
+        "schemaVersion": "3.0",
         "generatedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "packs": PACKS,
         "fields": [
             "v", "y", "s", "vt", "dt", "pg", "ea",
             "t", "au", "af", "na", "tp", "st", "pr", "dp", "ds", "arnumber", "publicationId",

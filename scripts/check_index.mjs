@@ -1,10 +1,14 @@
 // Run with node scripts/check_index.mjs, using only the public release files.
 import assert from 'node:assert/strict'
-import { readRoute, routeHash } from '../src_app/src/lib/routes.js'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { availablePacks, legacyPaperRedirect, paperLookupPath, paperPath, preferredShards,
+  readRoute, routeHash, selectRoutePacks } from '../src_app/src/lib/routes.js'
 import { relatedPapers } from '../src_app/src/lib/related.js'
+import { SearchEngine } from '../src_app/src/lib/searchEngine.js'
 import { parseQuery, parseUserBackup, exportUserBackup, computeZeroResultRecoveries, expandPaper, toCSV } from '../src_app/src/lib/paperEngine.js'
 import { createHydrationContext, hydrateShard, createDefaultFilters, runQueryAndFacets,
-  createEmptyUserStore, computeAnalytics, toJSON, toIEEECitation, paperToBibTeX } from '../src_app/src/lib/paperEngine.js'
+  createEmptyUserStore, computeAnalytics, compareYearDesc, shardMatches, sortPapers,
+  toJSON, toIEEECitation, paperToBibTeX } from '../src_app/src/lib/paperEngine.js'
 
 globalThis.window = {}
 await import('../data/manifest.js')
@@ -12,18 +16,38 @@ const manifest = window.PAPERS_MANIFEST
 const ctx = createHydrationContext(manifest)
 const display = createHydrationContext(manifest)
 const papers = []
+const engine = new SearchEngine()
+engine.init(manifest)
+assert.equal(manifest.schemaVersion, '3.0')
+const packIds = new Set(manifest.packs.map(pack => pack.id))
+assert.equal(packIds.size, manifest.packs.length)
+const venuePacks = new Map(manifest.venueMeta.map(venue => [venue.code, venue.pack]))
+const yearsByVenue = new Map()
 for (const meta of manifest.shards) {
   await import('../' + meta.file)
   const shard = window.__PAPERS_SHARDS[meta.id]
-  assert.equal(shard.venue, meta.venue)
-  assert.equal(shard.rows.length, meta.count)
+  assert.ok(shardMatches(meta, shard))
+  assert.ok(!shardMatches(meta, { ...shard, id: meta.id + '_old' }))
+  assert.equal(meta.pack, venuePacks.get(meta.venue))
+  assert.ok(packIds.has(meta.pack))
+  assert.ok(meta.bytes <= 4.2 * 1024 * 1024)
   const indexed = hydrateShard(shard, ctx)
   const refs = hydrateShard(shard, display, true)
   for (const i of [0, Math.floor(indexed.length / 2), indexed.length - 1]) {
     assert.deepEqual(expandPaper(refs[i]), indexed[i])
   }
+  const years = [...new Set(indexed.map(paper => paper.year))]
+  assert.deepEqual(meta.yearRange, [Math.min(...years), Math.max(...years)])
+  const seen = yearsByVenue.get(meta.venue) || new Set()
+  for (const year of years) {
+    assert.ok(!seen.has(year), `${meta.venue} ${year} spans shards`)
+    seen.add(year)
+  }
+  yearsByVenue.set(meta.venue, seen)
+  engine.addShard(meta.id, shard)
   papers.push(...indexed)
 }
+papers.sort(compareYearDesc)
 const db = { ...manifest, normAffs: ctx.normAffs }
 const saved = createEmptyUserStore()
 const find = (query, hideNonTech=true, recordScope='all') => runQueryAndFacets(papers, {
@@ -36,13 +60,14 @@ assert.equal(doiSet(papers).size, papers.length)
 const ids = papers.map(p => p.arnumber).filter(Boolean)
 assert.equal(new Set(ids).size, ids.length)
 assert.equal(tech.length, db.meta.technicalTotal)
-assert.equal(db.venues.length, 15)
+assert.equal(db.venues.length, manifest.venueMeta.length)
+assert.deepEqual(db.venues, manifest.venueMeta.map(venue => venue.code))
 const agenda = papers.filter(p => p.section === 'agenda')
 const visible = [...tech, ...agenda]
 assert.deepEqual(doiSet(find('')), doiSet(visible))
 assert.deepEqual(doiSet(find('', true, 'published')), doiSet(tech))
 assert.deepEqual(doiSet(find('', true, 'agenda')), doiSet(agenda))
-assert.equal(agenda.length, 154)
+assert.equal(agenda.length, db.meta.agendaTotal)
 assert.equal(find('venue:A-SSCC year:2026').length, 149)
 assert.equal(find('venue:A-SSCC year:2026', true, 'published').length, 0)
 assert.equal(find('year:2006 venue:VLSI-C', true, 'agenda').length, 2)
@@ -162,5 +187,124 @@ for (const p of papers.filter(p => !p.doi.startsWith('10.'))) {
   assert.match(item.doiUrl, /^https:\/\/(ieeexplore\.ieee\.org|graphsearch\.epfl\.ch|openalex\.org|www\.a-sscc2026\.org|archive\.vlsisymposium\.org|ieee-cicc\.org)\//)
   assert.doesNotMatch(paperToBibTeX(p), /\n\s*doi\s*=/i)
   assert.ok(toIEEECitation(p).includes(item.doiUrl))
+}
+
+// Model two frozen windows and an optional venue without changing the release corpus.
+const volumes = [2026, 2010].map(year => {
+  const tmtt = manifest.shards.find(meta => meta.venue === 'TMTT' && meta.yearRange[0] <= year && meta.yearRange[1] >= year)
+  const payload = window.__PAPERS_SHARDS[tmtt.id]
+  const id = 'tmtt_' + year + '_' + year
+  const rows = payload.rows.filter(row => row[1] + manifest.meta.yearBase === year).slice(0, 3)
+  return { meta: { ...tmtt, id, count: rows.length, yearRange: [year, year] }, shard: { ...payload, id, rows } }
+})
+const optic = { code: 'OPTX', aliases: ['optx'], group: 'journal', pack: 'optics_core', doiPrefixes: ['10.9999/optx.'] }
+const opticDoi = '10.9999/OPTX.2026.A-SSCC/test'
+const payload = volumes[0].shard
+const opticRow = [...volumes[0].shard.rows[0]]
+opticRow[0] = manifest.venues.length
+opticRow[14] = 0
+opticRow[15] = '2026.A-SSCC/test'
+opticRow[16] = ''
+volumes.push({
+  meta: { id: 'optx', venue: 'OPTX', pack: optic.pack, count: 1, yearRange: [2026, 2026] },
+  shard: { ...payload, id: 'optx', venue: 'OPTX', doiPrefixes: ['10.9999/OPTX.'], rows: [opticRow] },
+})
+const fixture = { ...manifest, venues: [...manifest.venues, optic.code], venueMeta: [...manifest.venueMeta, optic],
+  shards: volumes.map(v => v.meta), meta: { ...manifest.meta, total: volumes.reduce((sum, v) => sum + v.meta.count, 0) } }
+const incremental = new SearchEngine()
+incremental.init(fixture)
+for (const { meta, shard } of volumes.slice().reverse()) incremental.addShard(meta.id, shard)
+incremental.addShard(volumes[0].meta.id, volumes[0].shard)
+assert.equal(incremental.getRows().length, fixture.meta.total)
+assert.deepEqual(incremental.getRows(['rf']).map(p => p.year), [2026, 2026, 2026, 2010, 2010, 2010])
+assert.deepEqual(availablePacks(fixture).map(pack => pack.id), ['rf', 'optics_core'])
+assert.equal(incremental.getRows(['optics_core'])[0].ieeeUrl, '')
+assert.equal(incremental.getRows(['optics_core'])[0].doiUrl, 'https://doi.org/' + opticDoi)
+const historical = '/ic-paper-index/' + paperPath(opticDoi)
+const redirected = legacyPaperRedirect(historical)
+assert.equal(legacyPaperRedirect('/ic-paper-index/unknown'), null)
+assert.equal(redirected.split('#')[0], '/ic-paper-index/')
+const restoredRoute = readRoute('#' + redirected.split('#')[1])
+assert.equal(restoredRoute.paper, '10.9999/optx.2026.a-sscc-test')
+assert.equal(paperLookupPath(restoredRoute.paper), paperPath(opticDoi))
+for (const [hash, wanted] of [
+  ['#packs=optics_core', ['optics_core']],
+  ['#packs=rf&venues=OPTX', ['rf', 'optics_core']],
+  ['#packs=rf&q=venue:OPTX', ['rf', 'optics_core']],
+  ['#packs=&q=v:%22OPTX%22', ['optics_core']],
+  ['#packs=rf&paper=' + encodeURIComponent(opticDoi), ['rf', 'optics_core']],
+  [new URL(redirected, 'https://example.test/').hash, ['rf', 'optics_core']],
+]) assert.deepEqual(selectRoutePacks(readRoute(hash), fixture, ['rf']), wanted, hash)
+assert.deepEqual(readRoute(routeHash(filters, null, ['rf', 'optics_core'])).packs, ['rf', 'optics_core'])
+const priorities = preferredShards(readRoute('#q=venue:TMTT+year:2010'), fixture)
+assert.ok(priorities.get(volumes[1].meta.id) > priorities.get(volumes[0].meta.id))
+console.log('Verified incremental multi-year shards, pack routing and historical paper links.')
+
+const parityPath = new URL('./parity_cases.json', import.meta.url)
+const parityDefaults = { packs: ['ic', 'rf'], sort: 'relevance:desc', limit: 12 }
+const parityInputs = [
+  { query: '(ISSCC OR JSSC) 2025 SAR ADC NOT time-interleaved' },
+  { query: 'title:"active rectifier" OR (tag:WPT AND title:rectif*)' },
+  { query: 'title:"Coil-Reused" au:"Tianqi Lu"' },
+  { query: '无线供电' }, { query: 'tag:WPT' },
+  { query: '有源整流器' }, { query: 'active rectifier' },
+  { query: 'aff:SJTU' }, { query: '上海交通大学' },
+  { query: '锁相环' }, { query: 'title:"PA"' },
+  { query: '1 GHz' }, { query: '1000 MHz' },
+  { query: '1 GS/s' }, { query: '1000 MSps' },
+  { query: '10-bit SAR ADC' }, { query: '10b SAR ADC' },
+  { query: 'venue:ESSCIRC proc:65nm year:>=2018' },
+  { query: 'doi:10.1109/JSSC.2004.824703' },
+  { query: '\\b(?:SAR|pipeline)\\s+ADC\\b', isRegex: true, scope: 'title', sort: 'year:desc' },
+  { query: 'amplifier NOT title:CMOS', packs: ['rf'], venues: ['TMTT'], yearRange: [2020, 2026], sort: 'title:asc' },
+  { query: '', packs: ['ic'], venues: ['ISSCC', 'JSSC'], subtags: ['SAR ADC'], sort: 'year:asc' },
+  { query: 'rectifier', scope: 'title', sort: 'year:desc' },
+]
+const relatedInputs = ['10.1109/JSSC.2016.2517119', keys[0]]
+const rowsForPacks = (rows, packs) => rows.filter(row => packs.includes(venuePacks.get(row.venue)))
+const countMap = (keys, counts) => Object.fromEntries(keys.map((key, index) => [key, counts[index]]).filter(([, n]) => n))
+const nonzero = counts => Object.fromEntries(Object.entries(counts).filter(([, n]) => n))
+const suite = {
+  version: 1,
+  defaults: parityDefaults,
+  search: parityInputs.map(input => {
+    const { packs: activePacks, sort, limit, ...patch } = { ...parityDefaults, ...input }
+    const [sortBy, sortDir] = sort.split(':')
+    const filters = { ...createDefaultFilters(), ...patch }
+    const exact = runQueryAndFacets(rowsForPacks(papers, activePacks), filters, db, saved)
+    const sorted = sortPapers(exact.rows, sortBy, sortDir, exact.parsedQuery, filters.scope)
+    const optimized = engine.query({ filters, sortBy, sortDir, library: saved, activePacks })
+    assert.deepEqual(Array.from(optimized.ids), sorted.map(p => p.id), input.query)
+    assert.deepEqual(optimized.facets, exact.facets, input.query)
+    const f = exact.facets
+    return { input, expected: {
+      total: sorted.length,
+      orderedIds: sorted.slice(0, limit).map(p => p.doi),
+      facets: {
+        venues: nonzero(f.venueCounts), matchedVenues: nonzero(f.matchedVenueCounts),
+        topics: countMap(db.topics, f.topicCounts), docTypes: countMap(db.docTypes, f.docTypeCounts),
+        subtags: countMap(db.subtags, f.subtagCounts), procs: countMap(db.procs, f.procCounts),
+        affiliations: countMap(db.normAffs, f.normAffCounts), volTypes: nonzero(f.volTypeCounts),
+        venueYears: Object.fromEntries(db.venues.map(venue => [venue,
+          Object.fromEntries(f.brushByVenueYear[venue].map((count, index) => [db.meta.yearBase + index, count])
+            .filter(([, count]) => count))]).filter(([, years]) => Object.keys(years).length)),
+        nonTech: f.nonTechCount, tutorial: f.tutorialCount, earlyAccess: f.eaCount, agenda: f.agendaCount,
+      },
+    } }
+  }),
+  related: relatedInputs.map(paper => {
+    const exact = relatedPapers(papers.find(p => p.doi === paper), rowsForPacks(papers, parityDefaults.packs))
+    const optimized = engine.related(paper, parityDefaults.packs)
+    const orderedIds = exact.map(match => match.paper.doi)
+    assert.deepEqual(optimized.map(match => match.paper.doi), orderedIds)
+    return { input: { paper }, expected: { total: exact.length, orderedIds } }
+  }),
+}
+if (process.argv.includes('--export-parity')) {
+  writeFileSync(parityPath, JSON.stringify(suite, null, 2) + '\n')
+  console.log(`Exported ${suite.search.length} search cases and ${suite.related.length} related-paper cases to scripts/parity_cases.json.`)
+} else {
+  assert.deepEqual(suite, JSON.parse(readFileSync(parityPath, 'utf8')))
+  console.log(`Verified ${suite.search.length} search cases and ${suite.related.length} related-paper cases against scripts/parity_cases.json.`)
 }
 console.log('Verified', db.venues.length, 'venues,', papers.length, 'records,', visible.length, 'default results,', tech.length, 'in publication statistics.')

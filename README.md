@@ -105,15 +105,15 @@ A searchable, offline index of 72,930 publication records and 154 conference pro
 
 首次直接打开首页时，全屏播放 OrangeO² 静音动画，同时在后台载入题录。载入完成即淡入首页，无需等满 3 秒。若动画先播完，画面停在完整字标上，进度条继续更新。点击画面、按键或滚动可直接进入首页。刷新、打开论文链接或启用“减少动态效果”时跳过动画。
 
-检索、排序与统计在浏览器的 Web Worker 中执行。网页优先加载近期 ISSCC 题录和指定来源，再补齐剩余刊物。加载进度见顶部，统计和当前检索的整批导出以完成加载后的数据为准。
+检索、排序与统计在浏览器的 Web Worker 中执行。“刊物来源”中的“领域分包”控制加载范围，集成电路和射频 / 微波默认启用，勾选偏好保存在当前浏览器。分享链接可用 `#packs=ic,rf` 指定分包。链接指定的刊物、刊物检索式和已知 DOI 会启用相应分包，并优先加载相应分片。加载进度见顶部，统计和整批导出以当前分包加载完成后的数据为准。
 
-推送到 main 后，GitHub Actions 检查题录和离线版交互，再生成 Pages 站点。工作流以仓库根目录的 `index.html` 为发布输入。在线版单独加载所需字体，并为每条题录生成有独立标题、作者与来源的分享页。打开[单篇示例](https://orangeo2.github.io/ic-paper-index/p/79/10.1109-isscc49663.2026.11409279.html)会进入站内详情。原有检索和单篇链接仍可使用。
+推送到 main 后，GitHub Actions 以仓库根目录的 `index.html` 生成 Pages 站点，并检查离线和在线交互。在线版单独加载字体和带内容版本的 JSON 分片。单篇链接使用 `#paper=<DOI>` 打开详情，历史 `/p/…` 链接由站点的 404 页面引导至同一条题录。[单篇示例](https://orangeo2.github.io/ic-paper-index/#paper=10.1109%2FISSCC49663.2026.11409279)
 
 本地重跑浏览器检查需要 Python、Playwright 和 Chrome 或 Chromium。安装 Python 包后，可以给 `python -B scripts/check_browser.py` 传入 `--chrome` 和 Chrome 可执行文件路径，或先运行 `python -m playwright install chromium` 使用 Playwright 自带浏览器。测试使用独立浏览器配置，覆盖多页修改、笔记冲突、私人导出、输入法、键盘焦点和检索。生成线上站点的命令为 `node scripts/build_pages.mjs`，输出在 `_site/`。
 
 ## 离线使用和构建
 
-解压后保留根目录 `index.html` 和相邻的 `data/` 文件夹。前端按来源加载 `manifest.js` 所列的 15 个脚本分片。检索无需后端或联网，访问外部题录、登记和机构书目链接时才需要网络。公开仓库仅提供题录和代码，不存放论文 PDF、摘要或全文。
+解压后保留根目录 `index.html` 和相邻的 `data/` 文件夹。前端按启用分包加载 `manifest.js` 所列的脚本分片。检索无需后端或联网，访问外部题录、登记和机构书目链接时才需要网络。公开仓库仅提供题录和代码，不存放论文 PDF、摘要或全文。
 
 使用 Node.js 和 npm 重建前端并检查题录。以下命令在仓库根目录的 PowerShell 中执行。
 
@@ -134,6 +134,12 @@ node scripts/check_index.mjs
 ```
 
 构建器默认读取源表的主题。可选参数 `--reclassify` 会重算尚未经人工判定的主题。每条题录保留原有索引标识，IEEE 文档号、正式卷期及日期单独保存。
+
+### 数据和检索接口
+
+- 清单 3.0 用 `packs[].id` 关联 `venueMeta[].pack` 和 `shards[].pack`。`shards[].yearRange` 为实收年份，两端均包含。同刊有多个分片时，固定窗口的文件名使用配置年份。在线清单额外给出文件名中的 `sha8`。分片有效载荷的 `id`、`venue` 和 `rows.length` 对应清单中的 `id`、`venue` 和 `count`。
+- Web Worker 后端位于 `src_app/src/lib/searchEngine.js`。先调用 `init(manifest)`，再用 `addShard(id, payload)` 追加分片。 `getRows(activePacks)` 按年份降序、清单刊物顺序、分区和原始行顺序返回记录。 `query({ filters, sortBy, sortDir, library, chart, activePacks })` 返回按指定顺序排列的行 ID、分面计数和加载状态。 `related(key, activePacks)` 返回按相关程度排好的题录及共同署名和关键词。同一清单内的行 ID 由刊物顺序、分片年份和分片内位置确定。
+- `src_app/src/lib/searchRules.json` 是机构别名、术语扩展、字段路由和刊物别名的共享规则。Rust 实现可用 `scripts/parity_cases.json` 对照。 `search` 的 `input` 覆盖 `defaults`，其余筛选项沿用网页默认值。 `expected.total` 是截取前总数，`orderedIds` 是前 `limit` 个 DOI 或题录标识，计数为零的分面省略。 `related` 使用默认分包并比较关联题录顺序。用 `node scripts/check_index.mjs --export-parity` 更新用例。
 
 ## 致谢
 

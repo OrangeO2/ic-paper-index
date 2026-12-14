@@ -1,4 +1,4 @@
-import { createDefaultFilters, SEARCH_SCOPES, SORT_OPTIONS } from './paperEngine.js'
+import { createDefaultFilters, parseQuery, SEARCH_SCOPES, SORT_OPTIONS, venueAliasYears } from './paperEngine.js'
 
 const lists = ['venues', 'topics', 'subtags', 'procs', 'normAffs', 'docTypes', 'volTypes', 'papers']
 const flags = ['hideNonTech', 'tutorialOnly', 'eaOnly']
@@ -30,14 +30,20 @@ export function readRoute(hash) {
     f.sortBy = by
     f.sortDir = direction
   } else if (f.query) f.sortBy = 'relevance'
-  return { filters: f, paper: p.get('paper') || null }
+  const route = { filters: f, paper: p.get('paper') || null }
+  if (p.has('packs')) route.packs = [...new Set(p.getAll('packs').flatMap(value => value.split(',')).filter(Boolean))]
+  return route
 }
 
 // Only portable search parameters belong in the URL. Personal data stays on this device.
-export function routeHash(f, paper = null) {
+export function routeHash(f, paper = null, packs) {
   const defaults = createDefaultFilters()
   const p = new URLSearchParams()
-  if (f.tab === 'saved') return '#tab=saved'
+  if (packs !== undefined) p.set('packs', packs.join(','))
+  if (f.tab === 'saved') {
+    p.set('tab', 'saved')
+    return '#' + p
+  }
   if (f.tab !== 'explore') p.set('tab', f.tab)
   if (f.query.trim() && !f.isRegex) p.set('q', f.query.trim())
   for (const key of Object.keys(enums)) {
@@ -58,10 +64,66 @@ export function paperPath(key) {
   return 'p/' + slug.slice(-2) + '/' + slug + '.html'
 }
 
-export function publicLink(filters, paper) {
+export function paperLookupPath(key) {
+  return /^p\/[a-z0-9._-]{2}\/[a-z0-9._-]+\.html$/i.test(key) ? key.toLowerCase() : paperPath(key)
+}
+
+// Also embedded in Pages' 404.html. Preserve every dash in the DOI suffix.
+export function legacyPaperRedirect(pathname) {
+  const match = pathname.match(/^(.*\/)p\/([a-z0-9._-]{2})\/([a-z0-9._-]+)\.html$/i)
+  if (!match || match[3].slice(-2).toLowerCase() !== match[2].toLowerCase()) return null
+  const [, root, bucket, slug] = match
+  const doi = slug.replace(/^(10\.\d{4,9})-/, '$1/')
+  return root + '#paper=' + encodeURIComponent(doi === slug ? 'p/' + bucket + '/' + slug + '.html' : doi)
+}
+
+export function availablePacks(manifest) {
+  const nonempty = new Set(manifest?.shards.filter(shard => shard.count > 0).map(shard => shard.pack))
+  return (manifest?.packs || []).filter(pack => nonempty.has(pack.id))
+}
+
+export function preferredShards({ filters, paper }, manifest) {
+  const parsed = parseQuery(filters.query, filters.isRegex, filters.scope)
+  const aliases = [...filters.venues.map(venue => venue.toLowerCase()),
+    ...parsed.positiveAtoms.filter(atom => atom.kind === 'venue').map(atom => atom.norm)]
+  const ids = [paper, ...filters.papers, ...parsed.positiveAtoms.filter(atom => atom.isDoi).map(atom => atom.norm)]
+    .filter(Boolean).map(id => id.toLowerCase())
+  const queryYears = parsed.positiveAtoms.filter(atom => atom.kind === 'year')
+  const hints = new Map()
+  for (const venue of manifest.venueMeta) {
+    const ranges = aliases.map(alias => venueAliasYears(venue.code, alias, venue.aliases)).filter(Boolean)
+    const matches = ids.filter(id => venue.doiPrefixes?.some(prefix => id.startsWith(prefix.toLowerCase())) ||
+      id.startsWith('agenda:' + venue.code.toLowerCase() + ':') ||
+      paperLookupPath(id).split('/')[2].startsWith('agenda-' + venue.code.toLowerCase() + '-'))
+    if (ranges.length || matches.length) {
+      const years = matches.map(id => Number(id.match(/[.:-](20\d{2})[.:-]/)?.[1])).filter(Number.isInteger)
+      hints.set(venue.code, { ranges, years })
+    }
+  }
+  const priorities = new Map()
+  for (const shard of manifest.shards) {
+    const hint = hints.get(shard.venue)
+    if (!hint) continue
+    const [lo, hi] = shard.yearRange
+    const yearHint = hint.years.some(year => year >= lo && year <= hi)
+    const [from, to] = filters.yearRange
+    const matchesYears = hint.ranges.some(([min, max]) => lo <= Math.min(to, max) && hi >= Math.max(from, min)) &&
+      (!queryYears.length || queryYears.some(atom => lo <= atom.max && hi >= atom.min))
+    priorities.set(shard.id, yearHint || matchesYears ? 2 : 1)
+  }
+  return priorities
+}
+
+export function selectRoutePacks(route, manifest, preferences, preferred = preferredShards(route, manifest)) {
+  const enabled = new Set(route.packs ?? preferences)
+  for (const shard of manifest.shards) if (preferred.has(shard.id)) enabled.add(shard.pack)
+  return availablePacks(manifest).filter(pack => enabled.has(pack.id)).map(pack => pack.id)
+}
+
+export function publicLink(filters, paper, packs) {
   const site = location.protocol === 'file:' ? 'https://orangeo2.github.io/ic-paper-index/' : location.href.split('#')[0]
-  if (paper && (window.PAPERS_MANIFEST?.previews || location.protocol === 'file:')) {
+  if (paper && window.PAPERS_MANIFEST?.previews === true) {
     return new URL(paperPath(paper), site).href
   }
-  return site + routeHash(filters, paper)
+  return site + routeHash(filters, paper, packs)
 }

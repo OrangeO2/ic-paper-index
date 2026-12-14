@@ -171,9 +171,10 @@ export function DetailDrawer({
       <button type="button" className="ex-share-paper" onClick={() => onShare(paper)} aria-label="复制本站单篇链接">
         <Icon name="link" />复制链接
       </button>
-      <a className="ex-ext-link" href={paper.ieeeUrl || paper.doiUrl} target="_blank" rel="noopener noreferrer">
-        {paper.isAgenda ? '查看官方议程' : paper.ieeeUrl ? '在 IEEE Xplore 查看' : '查看原始题录'} <Icon name="open" />
-      </a>
+      {(paper.ieeeUrl || paper.doiUrl) && <a className="ex-ext-link" href={paper.ieeeUrl || paper.doiUrl}
+        target="_blank" rel="noopener noreferrer">
+        {paper.isAgenda ? '查看官方议程' : paper.ieeeUrl ? '在 IEEE Xplore 查看' : paper.hasDoi ? '打开 DOI' : '查看原始题录'} <Icon name="open" />
+      </a>}
     </div>
   )
 

@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { readRoute } from '../src_app/src/lib/routes.js'
+import { legacyPaperRedirect, paperPath, readRoute } from '../src_app/src/lib/routes.js'
+import { db, papers } from './index_loader.mjs'
 
 // Only the external HTTP response is simulated. The client, stdio server, data and disk cache are real.
 function mockOpenAlex() {
@@ -83,13 +84,19 @@ async function testSearch() {
     if (i) assert.ok(p.year >= filtered.papers[i - 1].year)
   }
   const all = await call('search_papers', { include_non_tech: true, limit: 100 })
-  assert.equal(all.total, 73084)
-  assert.equal(all.papers[0].year, 2026)
+  assert.equal(all.total, db.meta.total)
+  assert.equal(all.papers[0].year, db.meta.yearMax)
   const published = await call('search_papers', { record_scope: 'published', limit: 1 })
-  assert.equal(published.total, 71419)
+  assert.equal(published.total, db.meta.technicalTotal)
+  const rf = await call('search_papers', { packs: ['rf'], include_non_tech: true })
+  const rfVenues = db.venueMeta.filter(venue => venue.pack === 'rf').map(venue => venue.code)
+  assert.equal(rf.total, rfVenues.reduce((sum, code) => sum + db.meta.byVenue[code].total, 0))
+  assert.ok(rf.papers.every(p => rfVenues.includes(p.venue)))
+  assert.equal((await call('search_papers', { packs: [] })).total, 0)
+  await invalid('search_papers', { packs: ['unknown'] })
   await invalid('search_papers', { limit: 101 })
   await invalid('search_papers', { year_min: 2020, year_max: 2015 })
-  console.error('search_papers filters, sorting, pagination and limits OK (73084 records)')
+  console.error(`search_papers filters, packs, sorting, pagination and limits OK (${all.total} records)`)
 }
 
 async function testPapers() {
@@ -101,13 +108,23 @@ async function testPapers() {
   assert.match(p.ieeeCitation, /Lin Cheng.*2016/)
   assert.match(p.bibtex, /^@article\{cheng2016/)
   assert.equal(p.arnumber, '7403843')
-  assert.match(p.publicLink, /^https:\/\/orangeo2\.github\.io\/ic-paper-index\/p\//)
+  assert.equal(readRoute(new URL(p.publicLink).hash).paper, doi)
   for (const id of [doi.toLowerCase(), 7403843, p.ieeeUrl, p.doiUrl, p.publicLink,
     'https://ieeexplore.ieee.org/abstract/document/7403843?ref=test']) {
     assert.equal((await call('get_paper', { id })).doi, doi)
   }
   await invalid('get_paper', { id: 'unknown' })
-  console.error('get_paper Lin Cheng, JSSC 2016, 7403843, URLs, IEEE and BibTeX OK')
+  const hyphenated = papers.find(p => p.hasDoi && /a-sscc/i.test(p.doi))
+  assert.ok(hyphenated)
+  const path = paperPath(hyphenated.doi)
+  const site = 'https://orangeo2.github.io'
+  const historical = '/ic-paper-index/' + path
+  for (const id of [path, site + historical, site + legacyPaperRedirect(historical)]) {
+    assert.equal((await call('get_paper', { id })).doi, hyphenated.doi)
+  }
+  const flattened = doi.toLowerCase().replace('/', '-')
+  assert.equal((await call('get_paper', { id: flattened })).doi, doi)
+  console.error('get_paper Lin Cheng, JSSC 2016, 7403843, URLs, legacy paths, IEEE and BibTeX OK')
   const related = await call('related_papers', { id: doi })
   assert.equal(related.papers[0].doi, '10.1109/TCSI.2019.2928815')
   assert.ok(related.papers.every(m => m.doi !== doi && m.shared.length >= 2 && m.overlap.length >= 2))
@@ -118,7 +135,10 @@ async function testTrends() {
   const a = await call('analyze_trends', { query: '10b SAR ADC' })
   assert.equal(a.total, 132)
   assert.equal(a.totalByYear.reduce((x, y) => x + y), a.total)
-  assert.equal(Object.keys(a.byVenue).length, 15)
+  assert.equal(Object.keys(a.byVenue).length, db.venueMeta.length)
+  const rf = await call('analyze_trends', { packs: ['rf'] })
+  const rfVenues = db.venueMeta.filter(venue => venue.pack === 'rf').map(venue => venue.code)
+  assert.equal(rf.total, rfVenues.reduce((sum, code) => sum + db.meta.byVenue[code].technical, 0))
   for (const group of [a.topics, a.topNormAffs, a.topSubtags, a.topProcs, a.topAuthors]) {
     assert.ok(group[0].total > 0 && group[0].name)
   }

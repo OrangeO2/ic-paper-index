@@ -5,12 +5,12 @@ import React, {
   useRef,
   useState,
 } from 'react'
-import { publicLink, readRoute, routeHash } from './lib/routes.js'
+import { paperLookupPath, paperPath, publicLink, readRoute, routeHash } from './lib/routes.js'
 import { useLibrary } from './lib/useLibrary.js'
 import { ChoiceMenu } from './components/ChoiceMenu.jsx'
 import { FilterBar } from './components/FilterBar.jsx'
 import { CompareDialog } from './components/CompareDialog.jsx'
-import { useIndex } from './lib/useIndex.js'
+import { useIndex, usePacks } from './lib/useIndex.js'
 import { QueryInput } from './components/QueryInput.jsx'
 import { OpeningFilm } from './components/OpeningFilm.jsx'
 import { DetailDrawer } from './components/DetailDrawer.jsx'
@@ -76,8 +76,9 @@ const VENUE_GROUP_DEFS = [
   { id: 'JOUR', label: '期刊', match: (m) => m.group === 'journal' },
   { id: 'SSCS', label: '固态电路', match: (m) => ['ISSCC', 'CICC', 'VLSI', 'VLSI-C', 'VLSI-T', 'ESSERC', 'A-SSCC', 'JSSC', 'OJ-SSCS'].includes(m.code) },
   { id: 'VLSI', label: 'VLSI 系列', match: (m) => ['VLSI', 'VLSI-C', 'VLSI-T'].includes(m.code) },
-  { id: 'RFMW', label: '射频 / 微波', match: (m) => ['RFIC', 'TMTT', 'MWCL', 'JMW'].includes(m.code) },
+  { id: 'RFMW', label: '射频 / 微波', match: (m) => m.pack === 'rf' },
   { id: 'CAS', label: '电路与系统', match: (m) => ['TCAS-I', 'TCAS-II'].includes(m.code) },
+  { id: 'OPTICS', label: '光学', match: (m) => m.pack === 'optics_core' || m.pack === 'optics_broad' },
 ]
 
 export default function App() {
@@ -90,6 +91,9 @@ export default function App() {
   )
 
   const [initialRoute] = useState(() => readRoute(location.hash))
+  const { packs, activePacks, preferred, urlPacks, applyRoute, togglePack } = usePacks(manifest, initialRoute)
+  const activeVenueMeta = useMemo(() => venueMetaList.filter(m => activePacks.includes(m.pack)), [venueMetaList, activePacks])
+  const activeCorpusTotal = activeVenueMeta.reduce((sum, m) => sum + manifest.meta.byVenue[m.code].total, 0)
   const [filters, setFilters] = useState(initialRoute.filters)
   const exploreFilters = useRef(createDefaultFilters())
   const savedFilters = useRef({ ...createDefaultFilters(), tab: 'saved' })
@@ -144,7 +148,7 @@ export default function App() {
   // Replace partial queries while typing. Opening a paper creates one Back step.
   const lastPaper = useRef(initialRoute.paper)
   useEffect(() => {
-    const hash = routeHash(filters, drawerPaperId)
+    const hash = routeHash(filters, drawerPaperId, urlPacks)
     if (location.hash !== hash) {
       const push = !lastPaper.current && drawerPaperId && filters.tab !== 'saved'
       const url = location.href.split('#')[0] + hash
@@ -152,10 +156,11 @@ export default function App() {
       else history.replaceState(null, '', url)
     }
     lastPaper.current = drawerPaperId
-  }, [filters, drawerPaperId])
+  }, [filters, drawerPaperId, urlPacks])
   useEffect(() => {
     const onHash = () => {
       const next = readRoute(location.hash)
+      applyRoute(next)
       lastPaper.current = next.paper
       setDrawerPaperId(next.paper)
       hadQueryRef.current = !!next.filters.query
@@ -165,7 +170,14 @@ export default function App() {
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
-  }, [])
+  }, [applyRoute])
+
+  function changePack(pack) {
+    togglePack(pack)
+    if (activePacks.includes(pack)) {
+      setFilters(prev => ({ ...prev, venues: prev.venues.filter(code => venueMetaByCode[code]?.pack !== pack) }))
+    }
+  }
 
   // Single-pass query + disjunctive facets + relevance ranking (with timing telemetry)
   const parsedQuery = useMemo(
@@ -198,17 +210,17 @@ export default function App() {
   const focusedSearch = filters.tab === 'saved' || hasQueryText || filters.papers.length > 0
   const compactTools = focusedSearch || narrow
   const activeFilterCount = useMemo(
-    () => countActiveFilters(filters, allVenues.length || 15),
-    [filters, allVenues.length]
+    () => countActiveFilters(filters, activeVenueMeta.length),
+    [filters, activeVenueMeta.length]
   )
   const autoCollapseChart = compactTools || activeFilterCount > 0
   const stripExpanded = autoCollapseChart ? showSearchChart : userStore.stripExpanded
   const drawerKey = drawerPaperId?.toLowerCase()
   const wantChart = filters.tab === 'insights' || (filters.tab === 'explore' && stripExpanded)
   const [opening, setOpening] = useState(() => Boolean(window.__ORANGEO2_INTRO__))
-  const { db, allRows, openingCount, hydrateMs, shardsLoaded, shardsTotal, shardErrors, queryResult, sortedRows,
+  const { db, allRows, activeTotal, openingCount, hydrateMs, shardsLoaded, shardsTotal, shardErrors, queryResult, sortedRows,
     lastQueryMs, zeroRecoveries, analytics: computed, related, busy, error } =
-    useIndex(manifest, initialRoute, filters, effectiveSortBy, effectiveSortDir, savedStore, wantChart, drawerKey, opening)
+    useIndex(manifest, activePacks, preferred, filters, effectiveSortBy, effectiveSortDir, savedStore, wantChart, drawerKey, opening)
   const isLoadingShards = shardsLoaded < shardsTotal
   const incomplete = shardErrors.length > 0
   const skipOpening = useCallback(() => setOpening(false), [])
@@ -217,25 +229,32 @@ export default function App() {
   const analytics = useMemo(() => computed || (db && wantChart ? computeAnalytics([], db) : null), [computed, db, wantChart])
 
   const savedStats = useMemo(() => getSavedStats(userStore), [userStore])
-  const publishedTotal = useMemo(() => {
-    if (isLoadingShards || incomplete || !db) {
-      return allRows.filter((r) => !r.isAgenda && (!filters.hideNonTech || r.is_tech)).length
+  const { publishedTotal, agendaTotal } = useMemo(() => {
+    let publishedTotal = 0, agendaTotal = 0
+    for (const row of allRows) {
+      if (!activePacks.includes(venueMetaByCode[row.venue]?.pack)) continue
+      if (row.isAgenda) agendaTotal++
+      else if (!filters.hideNonTech || row.is_tech) publishedTotal++
     }
-    return filters.hideNonTech ? db.meta.technicalTotal : db.meta.publicationTotal
-  }, [isLoadingShards, incomplete, filters.hideNonTech, allRows, db])
-  const agendaTotal = useMemo(() => allRows.filter((r) => r.isAgenda).length, [allRows])
+    return { publishedTotal, agendaTotal }
+  }, [filters.hideNonTech, allRows, activePacks, venueMetaByCode])
   const baseTotal = filters.recordScope === 'agenda' ? agendaTotal
     : filters.recordScope === 'published' ? publishedTotal : publishedTotal + agendaTotal
 
   // Keep drawer index in sync with current sortedRows
   const drawerIndex = useMemo(() => {
     if (!drawerKey) return -1
-    return sortedRows.findIndex((p) => p._doi === drawerKey)
+    const index = sortedRows.findIndex(p => p._doi === drawerKey)
+    if (index >= 0) return index
+    const path = paperLookupPath(drawerKey)
+    return sortedRows.findIndex(p => paperPath(p.doi) === path)
   }, [sortedRows, drawerKey])
 
   const drawerPaper = useMemo(() => {
     if (!drawerKey) return null
-    const ref = drawerIndex >= 0 ? sortedRows[drawerIndex] : allRows.find(p => p._doi === drawerKey)
+    const path = paperLookupPath(drawerKey)
+    const ref = drawerIndex >= 0 ? sortedRows[drawerIndex] : allRows.find(p => p._doi === drawerKey) ||
+      allRows.find(p => paperPath(p.doi) === path)
     return ref ? expandPaper(ref) : null
   }, [drawerKey, drawerIndex, sortedRows, allRows])
 
@@ -246,11 +265,11 @@ export default function App() {
   }, [drawerPaper])
   const folderNames = useMemo(() => [...new Set(Object.values(userStore.folders))].sort(), [userStore.folders])
   useEffect(() => {
-    if (drawerPaperId && !drawerPaper && !isLoadingShards) {
+    if (drawerPaperId && !drawerPaper && !isLoadingShards && !busy) {
       showToast(incomplete ? '部分刊物未加载，请刷新后重试' : '未找到链接中的题录')
       setDrawerPaperId(null)
     }
-  }, [drawerPaperId, drawerPaper, isLoadingShards, incomplete, showToast])
+  }, [drawerPaperId, drawerPaper, isLoadingShards, incomplete, busy, showToast])
   // Expose lightweight read-only diagnostic handle for QA & verification
   useEffect(() => {
     if (busy) return
@@ -258,7 +277,9 @@ export default function App() {
       version: '2.5.0',
       recordScope: filters.recordScope,
       agendaCount: queryResult.facets?.agendaCount || 0,
-      corpusTotal: allRows.length,
+      corpusTotal: activeTotal,
+      baseTotal,
+      activePacks,
       filteredCount: sortedRows.length,
       hydrateMs,
       lastQueryMs,
@@ -288,8 +309,12 @@ export default function App() {
         getAllRows: () => allRows.map(expandPaper),
       },
     }
+    window.__PAPER_EXPLORER__ = {
+      getAllRows: () => allRows.map(expandPaper),
+      isBookmarked: doi => Boolean(userStore.bookmarks?.[doi]),
+    }
   }, [
-    allRows, sortedRows, hydrateMs, lastQueryMs, filters,
+    allRows, sortedRows, activeTotal, activePacks, baseTotal, hydrateMs, lastQueryMs, filters,
     effectiveSortBy, effectiveSortDir, parsedQuery.valid, parsedQuery.notice,
     zeroRecoveries.length, savedStats.total, userStore, busy,
   ])
@@ -313,7 +338,7 @@ export default function App() {
   }, [filters])
 
   const copyLink = async (target, paper) => {
-    const ok = await copyTextToClipboard(publicLink(target, paper))
+    const ok = await copyTextToClipboard(publicLink(target, paper, paper ? undefined : urlPacks))
     showToast(ok ? (paper ? '已复制单篇链接' : target.papers.length ? '已复制文献清单链接' : '已复制检索链接') : '复制失败，请检查剪贴板权限')
   }
 
@@ -322,7 +347,7 @@ export default function App() {
     return selectedIds.size - sortedRows.reduce((sum, row) => sum + Number(selectedIds.has(row.id)), 0)
   }, [selectedIds, sortedRows])
 
-  const searchHash = routeHash(filters)
+  const searchHash = routeHash(filters, null, urlPacks)
   const pinned = userStore.searches.some(item => item.hash === searchHash)
   const togglePinned = () => {
     const name = [filters.query.trim(), ...filters.venues, ...filters.subtags, ...filters.procs,
@@ -926,8 +951,8 @@ export default function App() {
 
   // Active dismissible filter chips
   const venueGroups = useMemo(() => VENUE_GROUP_DEFS.map(({ id, label, match }) => ({
-    value: id, label, venues: id === 'ALL' ? [] : venueMetaList.filter(match).map(m => m.code),
-  })), [venueMetaList])
+    value: id, label, venues: id === 'ALL' ? [] : activeVenueMeta.filter(match).map(m => m.code),
+  })).filter(group => group.value === 'ALL' || group.venues.length), [activeVenueMeta])
   const activeVenueGroup = venueGroups.find(group =>
     group.venues.length === filters.venues.length && group.venues.every(v => filters.venues.includes(v)))
   const activeChips = useMemo(() => {
@@ -1066,7 +1091,7 @@ export default function App() {
   // Start indexing right away. Keep expensive widgets out of the first video frame.
   const showOpening = opening && isLoadingShards && !error && !incomplete
   const film = <OpeningFilm loading={showOpening} loaded={openingCount ?? allRows.length}
-    total={manifest.meta.total} onSkip={skipOpening} onPrepare={prepareHome} />
+    total={activeCorpusTotal} onSkip={skipOpening} onPrepare={prepareHome} />
   if (showOpening && !homePrepared) return <div className="ex-app">{film}</div>
 
   return (
@@ -1099,7 +1124,7 @@ export default function App() {
               <span className="ex-brand-cn">
                 {isLoadingShards && !error
                   ? <span data-testid="shard-progress">加载题录 {shardsLoaded}/{shardsTotal}</span>
-                  : allVenues.length + ' 刊（2000–2026）'}
+                  : activeVenueMeta.length + ' 刊（2000–2026）'}
               </span>
             </span>
           </button>
@@ -1151,7 +1176,7 @@ export default function App() {
       {error && <div role="alert" className="ex-regex-error">{error}</div>}
       {incomplete && (
         <div role="alert" className="ex-regex-error" data-testid="incomplete-data">
-          未完整载入 {shardErrors.join('、')}。已载入 {allRows.length.toLocaleString()} / {db.meta.total.toLocaleString()} 条，检索与统计仅覆盖这些条目。
+          未完整载入 {shardErrors.join('、')}。已载入 {activeTotal.toLocaleString()} / {activeCorpusTotal.toLocaleString()} 条，检索与统计仅覆盖这些条目。
         </div>
       )}
       {saveFailed && (
@@ -1403,7 +1428,8 @@ export default function App() {
                   </div>
                 )}
                 <FilterBar key={filters.tab} filters={filters} setFilters={setFilters}
-                  db={db} venues={venueMetaList} facets={facets} total={sortedRows.length}
+                  db={db} venues={activeVenueMeta} facets={facets}
+                  packs={packs} activePacks={activePacks} onPackChange={changePack} total={sortedRows.length}
                   groups={venueGroups} activeGroup={activeVenueGroup}
                   topicItems={topicTabItems} subtagItems={subtagComboItems} procItems={procComboItems}
                   toggleTopic={toggleTopic} onYears={handleChangeYearRange}
@@ -1740,7 +1766,7 @@ export default function App() {
             仅收录公开文献题录（不含 PDF 正文）· 按刊物分片离线运行 · 2016 CICC 未办 · 2020 ESSCIRC 停办
           </span>
           <span className="ex-footer-mono">
-            覆盖 {allVenues.length} 刊 · 共 {(db?.meta?.total || allRows.length).toLocaleString()} 条 · 按 ? 查看快捷键
+            覆盖 {activeVenueMeta.length} 刊 · 共 {activeCorpusTotal.toLocaleString()} 条 · 按 ? 查看快捷键
           </span>
         </div>
       </footer>

@@ -1,6 +1,6 @@
 # 集成电路与微波论文库 MCP 服务
 
-服务通过 stdio 运行。启动时一次读入本仓库的 15 个刊物分片，后续请求复用内存索引。检索、统计、引文和分享链接沿用[网页](https://orangeo2.github.io/ic-paper-index/)的实现。只有 `enrich_openalex` 访问网络。
+服务通过 stdio 运行。启动时读入清单所列的所有分片，后续请求复用内存索引。检索、统计、引文和分享链接沿用[网页](https://orangeo2.github.io/ic-paper-index/)的实现。只有 `enrich_openalex` 访问网络。
 
 ## 安装和测试
 
@@ -58,14 +58,14 @@ Cursor 使用 `~/.cursor/mcp.json`。Antigravity 可在 MCP Servers 中选择 Ma
 
 | 工具 | 调用参数示例 | 结果 |
 |---|---|---|
-| `search_papers` | `{"query":"10b SAR ADC","limit":5}` | `total` 为全部命中数，`papers` 为当前页 |
+| `search_papers` | `{"query":"10b SAR ADC","packs":["ic"],"limit":5}` | `total` 为全部命中数，`papers` 为当前页 |
 | `get_paper` | `{"id":"10.1109/JSSC.2016.2517119"}` | 完整题录、IEEE 引文、BibTeX 和单篇链接 |
 | `related_papers` | `{"id":7403843}` | 最多 4 篇，共同署名和题名关键词随结果返回 |
-| `analyze_trends` | `{"venues":["ISSCC","JSSC"],"subtags":["SAR ADC"],"year_min":2020}` | 全部命中的年度、刊物、主题、第一作者单位、细分方向、工艺和作者统计 |
+| `analyze_trends` | `{"packs":["rf"],"venues":["TMTT"],"subtags":["SAR ADC"],"year_min":2020}` | 全部命中的年度、刊物、主题、第一作者单位、细分方向、工艺和作者统计 |
 | `enrich_openalex` | `{"dois":["10.1109/JSSC.2016.2517119"]}` | 最多 50 个 DOI，返回公开摘要、被引次数、主主题、参考文献数和开放获取链接 |
 | `export_reading_list` | `{"ids":[7403843,1278574],"format":"markdown"}` | `content` 为清单文本，`publicLink` 为站内清单链接。格式可选 `markdown`、`bibtex`、`csv`、`json` |
 
-检索和统计共用 `query`、`venues`、`topics`、`subtags`、`procs`、`year_min`、`year_max`、`include_non_tech` 和 `record_scope`。多选字段使用网页标签数组，年份含两端。默认隐藏非技术和重复项，收录范围可选 `all`、`published` 或 `agenda`。统计排除会议议程，排除数见 `excludedAgenda`。
+检索和统计共用 `query`、`packs`、`venues`、`topics`、`subtags`、`procs`、`year_min`、`year_max`、`include_non_tech` 和 `record_scope`。省略 `packs` 时检索全库，传入 `["rf"]` 时仅检索射频 / 微波。多选字段使用网页标签数组，年份含两端。默认隐藏非技术和重复项，收录范围可选 `all`、`published` 或 `agenda`。统计排除会议议程，排除数见 `excludedAgenda`。
 
 检索默认每页 20 条，`limit` 为 1–100，`offset` 从 0 起。可用 `sort_by` 指定 `relevance`、`year`、`venue`、`title`、`authors`、`aff`、`topic` 或 `pages`。`sort_dir` 可选 `asc` 或 `desc`，相关度仅支持降序。单篇参数 `id` 和清单中的各项都接受 DOI、IEEE 文档号、doi.org 或 IEEE Xplore 完整网址、本站单篇链接和检索结果中的 `recordId`。清单按输入顺序去重，直接返回文本。
 

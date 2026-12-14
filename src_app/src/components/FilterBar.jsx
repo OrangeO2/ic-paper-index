@@ -36,13 +36,21 @@ export function MatchMode({ value, onChange, label }) {
     options={[{ value: 'or', label: '满足任一' }, { value: 'and', label: '同时满足' }]} />
 }
 
-function SourceFilters({ filters, groups, activeGroup, venues, facets, update }) {
+function SourceFilters({ filters, groups, activeGroup, venues, facets, update, packs, activePacks, onPackChange }) {
   const selected = filters.venues
   function toggle(code) {
     const next = selected.includes(code) ? selected.filter(v => v !== code) : [...selected, code]
     update({ venues: next.length === venues.length ? [] : next })
   }
   return <div data-testid="venue-pill-bar">
+    {packs.length > 0 && <Row label="领域分包">
+      <div className="ex-venue-pills" role="group" aria-label="领域分包">
+        {packs.map(pack => <button key={pack.id} type="button" className="ex-venue-pill"
+          data-testid={'pack-' + pack.id} aria-pressed={activePacks.includes(pack.id)}
+          onClick={() => onPackChange(pack.id)}>{pack.label}</button>)}
+      </div>
+    </Row>}
+    {venues.length > 0 && <>
     <Row label="来源分组">
       <SmartToggleSwitch size="sm" className="ex-segments ex-venue-groups" ariaLabel="刊物分组筛选"
         value={activeGroup?.value || 'custom'}
@@ -52,7 +60,7 @@ function SourceFilters({ filters, groups, activeGroup, venues, facets, update })
           if (group) update({ venues: group.venues })
         }} />
     </Row>
-    {['conference', 'journal'].map(type => (
+    {['conference', 'journal'].filter(type => venues.some(m => m.group === type)).map(type => (
       <Row key={type} label={type === 'conference' ? '会议' : '期刊'}>
         <div className="ex-venue-pills">
           {venues.filter(m => m.group === type).map(m => (
@@ -67,6 +75,7 @@ function SourceFilters({ filters, groups, activeGroup, venues, facets, update })
         </div>
       </Row>
     ))}
+    </>}
   </div>
 }
 
@@ -187,7 +196,7 @@ function RecordFilters({ filters: f, update, facets, db }) {
 }
 
 export function FilterBar({ filters: f, setFilters, venues, groups, activeGroup, facets, db,
-  topicItems, subtagItems, procItems, toggleTopic, onYears, onReset, total }) {
+  topicItems, subtagItems, procItems, toggleTopic, onYears, onReset, total, packs, activePacks, onPackChange }) {
   const [panel, setPanel] = useState(null)
   const [height, setHeight] = useState(0)
   const root = useRef(null)
@@ -275,7 +284,8 @@ export function FilterBar({ filters: f, setFilters, venues, groups, activeGroup,
           transition={reduced ? { duration: 0 } : { duration: .17, ease: [.2, 0, 0, 1] }}>
           <div className="ex-filter-sheet">
             {panel === 'venues' && <SourceFilters filters={f} groups={groups} activeGroup={activeGroup}
-              venues={venues} facets={facets} update={update} />}
+              venues={venues} facets={facets} update={update}
+              packs={packs} activePacks={activePacks} onPackChange={onPackChange} />}
             {panel === 'topics' && <ResearchFilters filters={f} update={update}
               topicItems={topicItems} subtagItems={subtagItems} toggleTopic={toggleTopic} />}
             {panel === 'years' && <YearFilters range={f.yearRange} onYears={onYears} />}

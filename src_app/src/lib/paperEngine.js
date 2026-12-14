@@ -7,6 +7,7 @@
 
 import { formatTitlePlainText, formatCitationTitle, isTitleMath } from './latexCore.js'
 
+import rules from './searchRules.json' with { type: 'json' }
 import { equivalentRates, paperIdentifier, resolveTerm } from './icTerms.js'
 
 export const STORAGE_KEY = 'ieee_ssc_explorer_v1'
@@ -165,23 +166,7 @@ export const VENUE_COLOR_FALLBACK = {
   JMW: '#E11D48',
 }
 
-export const VENUE_ALIAS_MAP = {
-  ISSCC: ['isscc'],
-  CICC: ['cicc'],
-  VLSI: ['vlsi', 'vlsi-merged', 'vlsi-all'],
-  'VLSI-C': ['vlsi-c', 'vlsic', 'vlsi-all'],
-  'VLSI-T': ['vlsi-t', 'vlsit', 'vlsi-all'],
-  RFIC: ['rfic'],
-  ESSERC: ['esserc', 'esscirc'],
-  'A-SSCC': ['a-sscc', 'asscc'],
-  JSSC: ['jssc'],
-  'OJ-SSCS': ['oj-sscs', 'ojsscs'],
-  'TCAS-I': ['tcas-i', 'tcasi', 'tcas1', 'tcas-1'],
-  'TCAS-II': ['tcas-ii', 'tcasii', 'tcas2', 'tcas-2'],
-  TMTT: ['tmtt', 'mtt'],
-  MWCL: ['mwcl', 'mwtl', 'mgwl'],
-  JMW: ['jmw'],
-}
+export const VENUE_ALIAS_MAP = { ...rules.venueAliases }
 
 export function formatVenueAbbr(venue, year) {
   if (venue === 'ESSERC' && typeof year === 'number') {
@@ -361,7 +346,29 @@ const NM_TO_UM_DISPLAY = {
 const UM_NODE_EQUIV_RE =
   /(?<![0-9])(0?\.(?:11|13|15|18|25|35|50?|60?|80?))um(?![a-z])/g
 
-const AUTO_VENUES = new Set(Object.values(VENUE_ALIAS_MAP).flat().filter(v => v !== 'mtt'))
+const AUTO_VENUES = new Set(Object.values(VENUE_ALIAS_MAP).flat().filter(v => !rules.venueAutoExclude.includes(v)))
+
+function configureVenueMetadata(manifest) {
+  for (const { code, aliases, abbr, group, color } of manifest.venueMeta || []) {
+    if (abbr) VENUE_ABBR[code] = abbr
+    if (color) VENUE_COLOR_FALLBACK[code] = color
+    if (group === 'journal') JOURNAL_VENUES.add(code)
+    else if (group) JOURNAL_VENUES.delete(code)
+    if (aliases) VENUE_ALIAS_MAP[code] = aliases
+    for (const alias of [code, ...(VENUE_ALIAS_MAP[code] || [])]) {
+      const key = alias.toLowerCase()
+      if (!rules.venueAutoExclude.includes(key)) AUTO_VENUES.add(key)
+    }
+  }
+}
+
+if (globalThis.window?.PAPERS_MANIFEST) configureVenueMetadata(window.PAPERS_MANIFEST)
+
+export function venueAliasYears(venue, alias, aliases = VENUE_ALIAS_MAP[venue] || []) {
+  const renamed = Object.hasOwn(rules.venueYearAliases, alias) && rules.venueYearAliases[alias]
+  if (renamed) return venue === renamed.venue ? [renamed.minYear ?? -Infinity, renamed.maxYear ?? Infinity] : null
+  return venue.toLowerCase() === alias || aliases.some(a => a.toLowerCase() === alias) ? [-Infinity, Infinity] : null
+}
 const SI_UNIT_TOKENS = new Set([
   'uw', 'mw', 'nw', 'kw',
   'ua', 'ma', 'na',
@@ -482,17 +489,7 @@ export function normalizeSearchText(input, withNodeEquiv = true) {
 }
 
 const ASCII_3_RE = /^[a-z]{1,3}$/
-const FIELD_ALIAS_MAP = {
-  title: 'title', t: 'title',
-  author: 'authors', au: 'authors', a: 'authors',
-  aff: 'aff', org: 'aff', inst: 'aff',
-  doi: 'doi',
-  venue: 'venue', v: 'venue',
-  year: 'year', y: 'year',
-  topic: 'topic',
-  tag: 'tag', subtag: 'tag',
-  proc: 'proc', process: 'proc', node: 'proc',
-}
+const FIELD_ALIAS_MAP = rules.fieldAliases
 
 function parseYearConstraint(rawVal) {
   const s = String(rawVal || '').trim().replace(UNICODE_DASH_RE, '-')
@@ -823,6 +820,7 @@ function parsePageCount(pg) {
  * Unifies shard-local `normAffs` into a single dense global `normAffs[]` table on the fly.
  */
 export function createHydrationContext(manifest) {
+  configureVenueMetadata(manifest)
   const venues = manifest.venues || []
   const sections = manifest.sections || ['annual', 'tutorial']
   const volTypes = manifest.volTypes || ['']
@@ -843,6 +841,15 @@ export function createHydrationContext(manifest) {
     const set = new Set([code.toLowerCase(), ...aliases.map((a) => String(a).toLowerCase())])
     return Array.from(set)
   })
+  const shardOffsets = new Map()
+  let offset = 0
+  const venueRanks = new Map(venues.map((venue, rank) => [venue, rank]))
+  const shards = [...(manifest.shards || [])].sort((a, b) =>
+    venueRanks.get(a.venue) - venueRanks.get(b.venue) || (b.yearRange?.[1] || 0) - (a.yearRange?.[1] || 0))
+  for (const shard of shards) {
+    shardOffsets.set(shard.id, offset)
+    offset += shard.count
+  }
 
   return {
     manifest,
@@ -862,7 +869,8 @@ export function createHydrationContext(manifest) {
     normAffs: [],
     normAffNorm: [],
     normAffMap: new Map(),
-    nextId: 0,
+    shardOffsets,
+    nextId: offset,
   }
 }
 
@@ -913,8 +921,8 @@ export function hydrateShard(shard, ctx, lazy = false) {
     : null
 
   const rows = shard.rows
-  const start = ctx.nextId
-  ctx.nextId += rows.length
+  const start = ctx.shardOffsets.get(shard.id) ?? ctx.nextId
+  if (!ctx.shardOffsets.has(shard.id)) ctx.nextId += rows.length
 
   // The UI expands only rows it displays or exports. The search worker indexes every row.
   function read(i) {
@@ -1065,13 +1073,22 @@ export function hydrateShard(shard, ctx, lazy = false) {
   return rows.map((r, i) => {
     const doi = doiPrefixes[r[14]] + (r[15] || '')
     const isAgenda = sections[r[2]] === 'agenda'
-    return { id: start + i, doi, _doi: doi.toLowerCase(), isAgenda,
+    return { id: start + i, doi, _doi: doi.toLowerCase(), isAgenda, venue: venues[r[0]],
       is_tech: !isAgenda && !nonTechMap[docTypes[r[4]]], read, index: i }
   })
 }
 
 export function expandPaper(row) {
   return row.read(row.index)
+}
+
+export function shardMatches(meta, payload) {
+  return payload?.id === meta.id && payload.venue === meta.venue &&
+    Array.isArray(payload.rows) && payload.rows.length === meta.count
+}
+
+export function compareYearDesc(a, b) {
+  return b.year - a.year || a.venueId - b.venueId || a.sectionId - b.sectionId || a.id - b.id
 }
 
 /**
@@ -1548,9 +1565,9 @@ function matchAtom(paper, atom, defaultScope) {
     return paper.year >= atom.min && paper.year <= atom.max
   }
   if (atom.kind === 'venue') {
-    if (atom.norm === 'esscirc') return paper.venue === 'ESSERC' && paper.year <= 2023
-    if (atom.norm === 'mgwl') return paper.venue === 'MWCL' && paper.year === 2000
-    if (atom.norm === 'mwtl') return paper.venue === 'MWCL' && paper.year >= 2023
+    const renamed = Object.hasOwn(rules.venueYearAliases, atom.norm) && rules.venueYearAliases[atom.norm]
+    if (renamed) return paper.venue === renamed.venue &&
+      paper.year >= (renamed.minYear ?? -Infinity) && paper.year <= (renamed.maxYear ?? Infinity)
     return paper._venueL === atom.norm || paper._venueAliases.includes(atom.norm)
   }
   const targetField = atom.field || defaultScope || 'all'
@@ -2767,7 +2784,7 @@ export function getSavedStats(store) {
   return { total: all.size, starred, want, reading, done, noted }
 }
 
-export function countActiveFilters(filters, totalVenues = 15) {
+export function countActiveFilters(filters, totalVenues) {
   let n = 0
   if (filters.query && filters.query.trim()) n++
   if (filters.venues.length > 0 && filters.venues.length < totalVenues) n += filters.venues.length
