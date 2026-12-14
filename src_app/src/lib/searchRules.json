@@ -628,5 +628,326 @@
       "venue": "MWCL",
       "minYear": 2023
     }
-  }
+  },
+  "analytics": {
+    "topicMeta": {
+      "RF射频/功放/混频器": {
+        "short": "RF 射频"
+      },
+      "天线/微波无源/电磁": {
+        "short": "天线 / 微波"
+      },
+      "处理器/DSP/数字逻辑": {
+        "short": "处理器 / 数字"
+      },
+      "PLL/DLL与时钟/频率合成": {
+        "short": "PLL / 时钟"
+      },
+      "ADC/DAC与数据转换": {
+        "short": "数据转换"
+      },
+      "其他/待归类": {
+        "short": "其他"
+      },
+      "存储器": {
+        "short": "存储器"
+      },
+      "高速IO/SerDes与收发链路": {
+        "short": "高速 IO"
+      },
+      "电源管理/电压转换": {
+        "short": "电源管理"
+      },
+      "传感器/MEMS/生物医疗": {
+        "short": "传感 / 生物"
+      },
+      "模拟电路基础": {
+        "short": "模拟基础"
+      },
+      "图像传感器/成像": {
+        "short": "图像传感"
+      },
+      "编辑部/索引/更正/评论": {
+        "short": "编辑部 / 更正"
+      },
+      "器件/工艺/建模/可靠性": {
+        "short": "器件 / 工艺"
+      },
+      "控制/动力学与系统理论": {
+        "short": "控制 / 系统"
+      },
+      "信号/图像与通信算法": {
+        "short": "信号 / 算法"
+      },
+      "滤波器": {
+        "short": "滤波器"
+      }
+    },
+    "topicOrder": [
+      "RF射频/功放/混频器",
+      "天线/微波无源/电磁",
+      "处理器/DSP/数字逻辑",
+      "滤波器",
+      "PLL/DLL与时钟/频率合成",
+      "ADC/DAC与数据转换",
+      "电源管理/电压转换",
+      "存储器",
+      "高速IO/SerDes与收发链路",
+      "器件/工艺/建模/可靠性",
+      "模拟电路基础",
+      "传感器/MEMS/生物医疗",
+      "图像传感器/成像",
+      "控制/动力学与系统理论",
+      "信号/图像与通信算法",
+      "其他/待归类",
+      "编辑部/索引/更正/评论"
+    ],
+    "excludedAffiliations": [
+      "",
+      "未获取",
+      "无署名（编辑部）"
+    ],
+    "excludedAuthors": [
+      "",
+      "Reality Labs",
+      "Meta"
+    ]
+  },
+  "citationVenues": {
+    "JSSC": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Journal of Solid-State Circuits",
+          "ieee": "IEEE J. Solid-State Circuits,"
+        }
+      }
+    ],
+    "OJ-SSCS": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Open Journal of the Solid-State Circuits Society",
+          "ieee": "IEEE Open J. Solid-State Circuits Soc.,"
+        }
+      }
+    ],
+    "TCAS-I": [
+      {
+        "fromYear": 2004,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Transactions on Circuits and Systems I: Regular Papers",
+          "ieee": "IEEE Trans. Circuits Syst. I, Reg. Papers,"
+        }
+      },
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Transactions on Circuits and Systems I: Fundamental Theory and Applications",
+          "ieee": "IEEE Trans. Circuits Syst. I, Fundam. Theory Appl.,"
+        }
+      }
+    ],
+    "TCAS-II": [
+      {
+        "fromYear": 2004,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Transactions on Circuits and Systems II: Express Briefs",
+          "ieee": "IEEE Trans. Circuits Syst. II, Exp. Briefs,"
+        }
+      },
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Transactions on Circuits and Systems II: Analog and Digital Signal Processing",
+          "ieee": "IEEE Trans. Circuits Syst. II, Analog Digit. Signal Process.,"
+        }
+      }
+    ],
+    "TMTT": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Transactions on Microwave Theory and Techniques",
+          "ieee": "IEEE Trans. Microw. Theory Techn.,"
+        }
+      }
+    ],
+    "MWCL": [
+      {
+        "fromYear": 2023,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Microwave and Wireless Technology Letters",
+          "ieee": "IEEE Microw. Wireless Technol. Lett.,"
+        }
+      },
+      {
+        "fromYear": 2001,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Microwave and Wireless Components Letters",
+          "ieee": "IEEE Microw. Wireless Compon. Lett.,"
+        }
+      },
+      {
+        "fromYear": 2000,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Microwave and Guided Wave Letters",
+          "ieee": "IEEE Microw. Guided Wave Lett.,"
+        }
+      },
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Microwave and Wireless Components Letters",
+          "ieee": "IEEE Microw. Wireless Compon. Lett.,"
+        }
+      }
+    ],
+    "JMW": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": true,
+          "bib": "IEEE Journal of Microwaves",
+          "ieee": "IEEE J. Microw.,"
+        }
+      }
+    ],
+    "ISSCC": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "IEEE International Solid-State Circuits Conference (ISSCC)",
+          "ieee": "in IEEE Int. Solid-State Circuits Conf. (ISSCC) Dig. Tech. Papers,"
+        }
+      }
+    ],
+    "CICC": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "IEEE Custom Integrated Circuits Conference (CICC)",
+          "ieee": "in Proc. IEEE Custom Integr. Circuits Conf. (CICC),"
+        }
+      }
+    ],
+    "VLSI": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "IEEE Symposium on VLSI Technology and Circuits",
+          "ieee": "in Proc. IEEE Symp. VLSI Technol. Circuits,"
+        }
+      }
+    ],
+    "VLSI-C": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "Symposium on VLSI Circuits",
+          "ieee": "in Symp. VLSI Circuits Dig. Tech. Papers,"
+        }
+      }
+    ],
+    "VLSI-T": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "Symposium on VLSI Technology",
+          "ieee": "in Symp. VLSI Technol. Dig. Tech. Papers,"
+        }
+      }
+    ],
+    "RFIC": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "IEEE Radio Frequency Integrated Circuits Symposium (RFIC)",
+          "ieee": "in Proc. IEEE Radio Freq. Integr. Circuits Symp. (RFIC),"
+        }
+      }
+    ],
+    "ESSERC": [
+      {
+        "fromYear": 2024,
+        "info": {
+          "isJournal": false,
+          "bib": "IEEE European Solid-State Electronics Research Conference (ESSERC)",
+          "ieee": "in Proc. IEEE Eur. Solid-State Electron. Res. Conf. (ESSERC),"
+        }
+      },
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "IEEE European Solid-State Circuits Conference (ESSCIRC)",
+          "ieee": "in Proc. IEEE Eur. Solid-State Circuits Conf. (ESSCIRC),"
+        }
+      }
+    ],
+    "A-SSCC": [
+      {
+        "fromYear": 1,
+        "info": {
+          "isJournal": false,
+          "bib": "IEEE Asian Solid-State Circuits Conference (A-SSCC)",
+          "ieee": "in Proc. IEEE Asian Solid-State Circuits Conf. (A-SSCC),"
+        }
+      }
+    ]
+  },
+  "relatedStopWords": [
+    "the",
+    "and",
+    "for",
+    "with",
+    "using",
+    "based",
+    "from",
+    "this",
+    "that",
+    "through",
+    "high",
+    "low",
+    "power",
+    "design",
+    "fully",
+    "integrated",
+    "cmos",
+    "system",
+    "systems",
+    "circuit",
+    "circuits",
+    "chip",
+    "digital",
+    "analog",
+    "technique",
+    "improved",
+    "efficient",
+    "efficiency",
+    "single",
+    "stage",
+    "multi",
+    "wide",
+    "range",
+    "performance",
+    "enhanced"
+  ]
 }

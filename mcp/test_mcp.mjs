@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,9 +10,9 @@ import { legacyPaperRedirect, paperPath, readRoute } from '../src_app/src/lib/ro
 import { db, papers } from './index_loader.mjs'
 
 // Only the external HTTP response is simulated. The client, stdio server, data and disk cache are real.
-function mockOpenAlex() {
+function makeOpenAlexMock() {
   let requests = 0
-  globalThis.fetch = async input => {
+  return async input => {
     const url = new URL(input)
     const params = url.searchParams
     const filter = params.get('filter')
@@ -41,10 +42,31 @@ const doi = '10.1109/JSSC.2016.2517119'
 const other = '10.1109/JSSC.2004.824703'
 const cache = await mkdtemp(join(tmpdir(), 'ic-paper-index-test-'))
 const server = fileURLToPath(new URL('./server.mjs', import.meta.url))
-const preload = 'data:text/javascript,' + encodeURIComponent(`(${mockOpenAlex})()`)
+const preload = 'data:text/javascript,' + encodeURIComponent(`globalThis.fetch = (${makeOpenAlexMock})()`)
+const mcpExecutable = process.env.IC_PAPER_INDEX_MCP_EXECUTABLE
+let openAlexServer
+let openAlexEndpoint
+if (mcpExecutable) {
+  const fetchOpenAlex = makeOpenAlexMock()
+  openAlexServer = createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url, 'https://api.openalex.org')
+      const result = await fetchOpenAlex(url)
+      response.writeHead(result.status, Object.fromEntries(result.headers)).end(await result.text())
+    } catch (error) {
+      response.writeHead(503, { 'Content-Type': 'text/plain' }).end(error.message)
+    }
+  })
+  await new Promise(resolve => openAlexServer.listen(0, '127.0.0.1', resolve))
+  openAlexEndpoint = 'http://127.0.0.1:' + openAlexServer.address().port + '/works'
+}
 const transport = new StdioClientTransport({
-  command: process.execPath, args: ['--import', preload, server],
-  cwd: tmpdir(), env: { IC_PAPER_INDEX_CACHE_DIR: cache },
+  command: mcpExecutable || process.execPath,
+  args: mcpExecutable ? [] : ['--import', preload, server],
+  cwd: tmpdir(), env: {
+    ...process.env, IC_PAPER_INDEX_CACHE_DIR: cache,
+    ...(openAlexEndpoint ? { IC_PAPER_INDEX_OPENALEX_API: openAlexEndpoint } : {}),
+  },
 })
 const client = new Client({ name: 'ic-paper-index-test', version: '1.0.0' })
 const errors = []
@@ -178,7 +200,7 @@ async function testEnrichment() {
   assert.equal(items[0].oa_url, 'https://example.org/item')
   assert.equal(items[1].cited_by_count, 0)
   assert.equal(items[1].abstract, null)
-  assert.equal((await readdir(cache)).length, 2)
+  assert.equal((await readdir(cache)).filter(name => name.endsWith('.json')).length, 2)
 
   const file = join(cache, encodeURIComponent(key) + '.json')
   const record = JSON.parse(await readFile(file, 'utf8'))
@@ -216,5 +238,6 @@ try {
   console.error('All 6 MCP tools passed.')
 } finally {
   await client.close()
+  if (openAlexServer) await new Promise(resolve => openAlexServer.close(resolve))
   await rm(cache, { recursive: true, force: true })
 }

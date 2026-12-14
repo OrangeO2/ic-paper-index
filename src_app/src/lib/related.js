@@ -1,6 +1,7 @@
 import { JOURNAL_VENUES } from './paperEngine.js'
+import rules from './searchRules.json' with { type: 'json' }
 
-const common = new Set('the and for with using based from this that through high low power design fully integrated cmos system systems circuit circuits chip digital analog technique improved efficient efficiency single stage multi wide range performance enhanced'.split(' '))
+const common = new Set(rules.relatedStopWords)
 function terms(paper) {
   return new Set((paper._titleSort.match(/[a-z]{3,}/g) || []).filter(w => !common.has(w)))
 }

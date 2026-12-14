@@ -25,7 +25,7 @@ def wait_for_corpus(page):
     }""", timeout=120000)
 
 
-def verify_all_rows(page):
+def verify_all_rows(page, fetch_rows=False):
     expected = page.evaluate("""() => {
         const active = new Set(window.__EXPLORER_DIAG__.activePacks)
         return window.PAPERS_MANIFEST.shards
@@ -33,8 +33,12 @@ def verify_all_rows(page):
             .reduce((count, shard) => count + shard.count, 0)
     }""")
     page.wait_for_function("""expected =>
-        window.__PAPER_EXPLORER__?.getAllRows().length === expected""", arg=expected, timeout=120000)
-    assert page.evaluate("window.__PAPER_EXPLORER__.getAllRows().length") == expected
+        window.__PAPER_EXPLORER__?.getAllRowCount() === expected""", arg=expected, timeout=120000)
+    if fetch_rows or page.url.startswith("file:"):
+        assert page.evaluate("""async expected => {
+            const rows = await window.__PAPER_EXPLORER__.getAllRows()
+            return rows.length === expected && rows.every(row => Boolean(row.doi))
+        }""", expected)
     if set(page.evaluate("__EXPLORER_DIAG__.activePacks")) == {"ic", "rf"}:
         assert expected == 73084
 
@@ -67,6 +71,8 @@ def verify(ctx):
           notes:{demo:'Legacy sample'}, folders:{demo:'Reading'}, bookmarks:{demo:true}
         }))""")
     a = visit(ctx, "ISSCC+2025+SAR+ADC")
+    expected_backend = "js" if args.url.startswith("file:") else "wasm"
+    assert a.evaluate("__EXPLORER_DIAG__.engineBackend") == expected_backend
     b = visit(ctx, "JSSC+2024+LDO")
     assert a.evaluate("__EXPLORER_DIAG__.baseTotal") > 0
     expect(a.get_by_test_id("results-count")).to_contain_text(
@@ -91,7 +97,7 @@ def verify(ctx):
     a.keyboard.press("Tab")
     assert a.evaluate("!!document.activeElement.closest('dialog[open]')")
     a.keyboard.press("Escape")
-    selected_doi = a.evaluate("window.__EXPLORER_DIAG__.helpers.getFilteredRows()[0].doi")
+    selected_doi = a.evaluate("async () => (await window.__EXPLORER_DIAG__.helpers.getFilteredRows())[0].doi")
     a.locator("[data-paper-row] input[type=checkbox]").first.check()
     a.get_by_text("★ 批量收藏", exact=True).click()
     a.wait_for_function("doi => window.__PAPER_EXPLORER__?.isBookmarked(doi)", arg=selected_doi)
@@ -169,7 +175,13 @@ def verify_packs(browser, url):
     page.on("request", lambda request: requests.append(urlsplit(request.url).path))
     page.goto(url + "#packs=ic", wait_until="domcontentloaded")
     wait_for_corpus(page)
-    verify_all_rows(page)
+    verify_all_rows(page, fetch_rows=True)
+    if url.startswith(("http://", "https://")):
+        page.wait_for_function("__EXPLORER_DIAG__?.engineBackend === 'wasm'", timeout=30000)
+        assert any(path.endswith(".wasm") for path in requests)
+        assert any(path.endswith(".icidx") for path in requests)
+    else:
+        assert page.evaluate("__EXPLORER_DIAG__.engineBackend") == "js"
     assert page.evaluate("__EXPLORER_DIAG__.activePacks") == ["ic"]
     paths = page.evaluate("PAPERS_MANIFEST.shards.filter(s => s.pack === 'rf').map(s => '/' + s.file)")
     assert not any(path.endswith(tuple(paths)) for path in requests)
@@ -182,7 +194,11 @@ def verify_packs(browser, url):
     page.wait_for_function("__EXPLORER_DIAG__.activePacks.includes('rf')")
     wait_for_corpus(page)
     verify_all_rows(page)
-    assert all(any(path.endswith(shard) for path in requests) for shard in paths)
+    if url.startswith(("http://", "https://")):
+        assert page.evaluate("__EXPLORER_DIAG__.engineBackend") == "wasm"
+        assert any("/data/packs/rf." in path and path.endswith(".icidx") for path in requests)
+    else:
+        assert all(any(path.endswith(shard) for path in requests) for shard in paths)
     assert page.evaluate("window.__workerStarts") == 1
     page.get_by_test_id("pack-rf").click()
     page.wait_for_function("!__EXPLORER_DIAG__.activePacks.includes('rf')")
@@ -210,11 +226,26 @@ def verify_packs(browser, url):
     expect(editor(page)).to_be_visible()
     follow("#q=venue%3AISSCC&paper=10.1109%2FJSSC.2016.2517119",
            "() => __EXPLORER_DIAG__.query === 'venue:ISSCC' && __EXPLORER_DIAG__.activePacks.includes('ic')")
+    if url.startswith(("http://", "https://")):
+        assert page.evaluate("__EXPLORER_DIAG__.engineBackend") == "wasm"
     drawer = page.get_by_test_id("paper-detail-drawer")
     expect(drawer).to_be_visible()
     page.wait_for_timeout(750)
     expect(drawer).to_be_visible()
     assert "Adaptive On/Off Delay-Compensated Active Rectifiers" in drawer.inner_text()
+    if url.startswith(("http://", "https://")):
+        page.keyboard.press("Escape")
+        expect(drawer).to_have_count(0)
+        page.locator("[data-paper-row] input[type=checkbox]").first.check()
+        page.get_by_text("★ 批量收藏", exact=True).click()
+        expect(page.get_by_test_id("toast")).to_contain_text("已批量收藏 1 条记录")
+        page.get_by_label("搜索论文", exact=True).fill("JSSC 2016 rectifier")
+        page.wait_for_function("__EXPLORER_DIAG__?.filteredCount > 0 && __EXPLORER_DIAG__.query === 'JSSC 2016 rectifier'")
+        expect(page.get_by_test_id("batch-bar")).to_contain_text("其中 1 条不在当前结果中")
+        with page.expect_download() as download:
+            page.get_by_test_id("batch-bar").get_by_text("导出 JSON", exact=True).click()
+        exported = json.loads(download.value.path().read_text(encoding="utf-8-sig"))
+        assert len(exported["papers"]) == 1
     ctx.close()
 
 
@@ -222,11 +253,86 @@ def verify_legacy(browser, url):
     page = browser.new_page()
     page.goto(url + "p/59/10.1109-a-sscc67472.2025.11349459.html", wait_until="domcontentloaded")
     expect(editor(page)).to_be_visible(timeout=30000)
+    assert page.evaluate("__EXPLORER_DIAG__.engineBackend") == "wasm"
     assert page.evaluate("location.hash.toLowerCase()").endswith("10.1109%2fa-sscc67472.2025.11349459")
     assert page.evaluate("PAPERS_MANIFEST.previews") is False
     assert page.evaluate("""PAPERS_MANIFEST.shards.every(s =>
         /^[0-9a-f]{8}$/.test(s.sha8) && s.file.endsWith(s.id + '.' + s.sha8 + '.json'))""")
     page.close()
+
+
+def verify_wasm_parity(browser, url):
+    suite = json.loads((ROOT / "scripts" / "parity_cases.json").read_text(encoding="utf-8"))
+    page = browser.new_page()
+    page.route("**/index.html*", lambda route: route.fulfill(
+        body="<html></html>", content_type="text/html"))
+    page.goto(url + "index.html")
+    manifest = (ROOT / "_site" / "index.html").read_text(encoding="utf-8").split(
+        "window.PAPERS_MANIFEST=", 1)[1].split("</script>", 1)[0].rstrip(";")
+    actual = page.evaluate("""async ({ manifest, suite }) => {
+        const { packIndexes, wasmAssets } = manifest
+        const asset = extension => wasmAssets.find(asset => asset.file.endsWith(extension)).file
+        const wasm = await import('./' + asset('.js'))
+        await wasm.default(new URL('./' + asset('.wasm'), location.href))
+        const engine = new wasm.WasmSearchEngine()
+        try {
+            for (const [index, pack] of packIndexes.entries()) {
+                const response = await fetch('./' + pack.file)
+                if (!response.ok) throw new Error('Cannot fetch ' + pack.file)
+                const bytes = new Uint8Array(await response.arrayBuffer())
+                if (index === 0) engine.init(bytes)
+                else engine.addShard(bytes)
+            }
+            const search = suite.search.map(({ input, expected }) => {
+                const opts = { ...suite.defaults, ...input }
+                const [sort_by, sort_dir] = opts.sort.split(':')
+                const [year_min = null, year_max = null] = opts.yearRange || []
+                const options = {
+                    query: opts.query, regex: opts.isRegex || false, scope: opts.scope || 'all',
+                    sort_by, sort_dir, year_min, year_max, limit: opts.limit, packs: opts.packs,
+                    venues: opts.venues || [], subtags: opts.subtags || [],
+                }
+                const run = params => JSON.parse(engine.query(JSON.stringify(params)))
+                const { total, dois: orderedIds, facets } = run(options)
+                const positions = new Map(expected.orderedIds.map((doi, position) => [doi, position]))
+                const orders = Object.fromEntries(Object.keys(expected.orders).map(mode => {
+                    const [by, dir] = mode.split(':')
+                    const sorted = run({ ...options, sort_by: by, sort_dir: dir })
+                    return [mode, sorted.dois.map(doi => positions.get(doi))]
+                }))
+                return { total, orderedIds, facets, orders }
+            })
+            const related = suite.related.map(({ input }) => {
+                const ids = JSON.parse(engine.related(input.paper, 4)).map(item => item.paper.doi)
+                return { total: ids.length, orderedIds: ids }
+            })
+            return { search, related }
+        } finally {
+            engine.free()
+        }
+    }""", {"manifest": json.loads(manifest), "suite": suite})
+    for kind in ("search", "related"):
+        for case, result in zip(suite[kind], actual[kind], strict=True):
+            expected = case["expected"]
+            mismatches = [key for key in expected if key != "orders" and expected[key] != result[key]]
+            mismatches.extend(mode for mode, order in expected.get("orders", {}).items()
+                              if result["orders"][mode] != order)
+            assert not mismatches, (case["input"], mismatches)
+    page.close()
+    print(f"Verified browser WASM parity for {len(suite['search'])} searches and "
+          f"{len(suite['related'])} related-paper cases, including all 15 sort directions.")
+
+
+def verify_wasm_fallback(browser, url):
+    with browser.new_context() as context:
+        page = context.new_page()
+        page.route("**/*.wasm", lambda route: route.abort())
+        page.goto(url + "#packs=ic&q=ISSCC+2025+SAR+ADC", wait_until="domcontentloaded")
+        wait_for_corpus(page)
+        assert page.evaluate("__EXPLORER_DIAG__.engineBackend") == "js"
+        assert page.evaluate("__EXPLORER_DIAG__.filteredCount") == 11
+        open_first(page)
+    print("Verified that a blocked WASM request falls back to HTTP JSON shards and the JS engine.")
 
 
 class PagesHandler(SimpleHTTPRequestHandler):
@@ -262,6 +368,8 @@ with sync_playwright() as api:
                 if not args.url.startswith(("http://", "https://")):
                     verify_packs(browser, pages_url)
                 verify_legacy(browser, pages_url)
+                verify_wasm_parity(browser, pages_url)
+                verify_wasm_fallback(browser, pages_url)
             finally:
                 server.shutdown()
                 thread.join()

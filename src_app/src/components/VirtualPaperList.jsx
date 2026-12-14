@@ -45,6 +45,7 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
     onOpenDetail,
     onCopyDOI,
     onCopyBib,
+    onVisibleRange,
     onFilterAuthor,
     onFilterAff,
     onFilterTopic,
@@ -110,8 +111,8 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
     const map = heightsRef.current
     for (let i = 0; i < n; i++) {
       const p = rows[i]
-      const h = map.get(p.id)
-      const fallback = expandedIds.has(p.id) ? estRowH + 165 : estRowH
+      const h = p ? map.get(p.id) : null
+      const fallback = p && expandedIds.has(p.id) ? estRowH + 165 : estRowH
       off[i + 1] = off[i] + (h && h > 20 ? h : fallback)
     }
     return { offsets: off, totalHeight: off[n] }
@@ -139,6 +140,10 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
   const rawEnd = findStartIdx(relBot)
   const startIdx = Math.max(0, rawStart - OVERSCAN)
   const endIdx = Math.min(rows.length - 1, rawEnd + OVERSCAN)
+
+  useEffect(() => {
+    if (rows.length > 0) onVisibleRange?.(startIdx, endIdx)
+  }, [startIdx, endIdx, rows.length, onVisibleRange])
 
   useImperativeHandle(
     ref,
@@ -269,6 +274,17 @@ export const VirtualPaperList = forwardRef(function VirtualPaperList(
 
   const visibleItems = []
   for (let i = startIdx; i <= endIdx; i++) {
+    if (!rows[i]) {
+      visibleItems.push(
+        <div
+          key={`pending-${i}`}
+          className="ex-list-row-slot"
+          aria-hidden="true"
+          style={{ transform: `translateY(${offsets[i]}px)`, height: `${offsets[i + 1] - offsets[i]}px` }}
+        />
+      )
+      continue
+    }
     const paper = expandPaper(rows[i])
     const isExpanded = expandedIds.has(paper.id)
     const isSelected = selectedIds.has(paper.id)

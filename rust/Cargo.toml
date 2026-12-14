@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/ic-search-core",
+  "crates/ic-idx-builder",
+  "crates/ic-paper-mcp",
+  "crates/ic-search-wasm",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+version = "0.1.0"
+
+[workspace.dependencies]
+regex = "1.11"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+thiserror = "2.0"
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+wasm-bindgen = "0.2"
+unicode-normalization = "0.1"
+

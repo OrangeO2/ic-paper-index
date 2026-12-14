@@ -241,7 +241,9 @@ assert.ok(priorities.get(volumes[1].meta.id) > priorities.get(volumes[0].meta.id
 console.log('Verified incremental multi-year shards, pack routing and historical paper links.')
 
 const parityPath = new URL('./parity_cases.json', import.meta.url)
-const parityDefaults = { packs: ['ic', 'rf'], sort: 'relevance:desc', limit: 12 }
+const parityDefaults = { packs: ['ic', 'rf'], sort: 'relevance:desc' }
+const paritySorts = ['relevance:desc', ...['year', 'venue', 'title', 'authors', 'aff', 'topic', 'pages']
+  .flatMap(key => [`${key}:asc`, `${key}:desc`])]
 const parityInputs = [
   { query: '(ISSCC OR JSSC) 2025 SAR ADC NOT time-interleaved' },
   { query: 'title:"active rectifier" OR (tag:WPT AND title:rectif*)' },
@@ -265,10 +267,10 @@ const rowsForPacks = (rows, packs) => rows.filter(row => packs.includes(venuePac
 const countMap = (keys, counts) => Object.fromEntries(keys.map((key, index) => [key, counts[index]]).filter(([, n]) => n))
 const nonzero = counts => Object.fromEntries(Object.entries(counts).filter(([, n]) => n))
 const suite = {
-  version: 1,
+  version: 2,
   defaults: parityDefaults,
   search: parityInputs.map(input => {
-    const { packs: activePacks, sort, limit, ...patch } = { ...parityDefaults, ...input }
+    const { packs: activePacks, sort, ...patch } = { ...parityDefaults, ...input }
     const [sortBy, sortDir] = sort.split(':')
     const filters = { ...createDefaultFilters(), ...patch }
     const exact = runQueryAndFacets(rowsForPacks(papers, activePacks), filters, db, saved)
@@ -276,10 +278,17 @@ const suite = {
     const optimized = engine.query({ filters, sortBy, sortDir, library: saved, activePacks })
     assert.deepEqual(Array.from(optimized.ids), sorted.map(p => p.id), input.query)
     assert.deepEqual(optimized.facets, exact.facets, input.query)
+    const positions = new Map(sorted.map((paper, position) => [paper.id, position]))
+    const orders = Object.fromEntries(paritySorts.filter(mode => mode !== sort).map(mode => {
+      const [by, dir] = mode.split(':')
+      const ordered = sortPapers(exact.rows, by, dir, exact.parsedQuery, filters.scope)
+      return [mode, ordered.map(paper => positions.get(paper.id))]
+    }))
     const f = exact.facets
     return { input, expected: {
       total: sorted.length,
-      orderedIds: sorted.slice(0, limit).map(p => p.doi),
+      orderedIds: sorted.map(p => p.doi),
+      orders,
       facets: {
         venues: nonzero(f.venueCounts), matchedVenues: nonzero(f.matchedVenueCounts),
         topics: countMap(db.topics, f.topicCounts), docTypes: countMap(db.docTypes, f.docTypeCounts),

@@ -1,0 +1,20 @@
+[package]
+name = "ic-paper-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ic-search-core = { path = "../ic-search-core" }
+ic-idx-builder = { path = "../ic-idx-builder" }
+serde_json.workspace = true
+serde.workspace = true
+ureq.workspace = true
+memmap2 = "0.9"
+html-escape = "0.2"
+time = { version = "0.3", features = ["formatting", "parsing"] }
+
+[[bin]]
+name = "ic-paper-mcp"
+path = "src/main.rs"
+

@@ -1,0 +1,18 @@
+[package]
+name = "ic-idx-builder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ic-search-core = { path = "../ic-search-core" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+regex.workspace = true
+
+[[bin]]
+name = "ic-idx-builder"
+path = "src/main.rs"
+

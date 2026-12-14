@@ -21,11 +21,23 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: src_app/package-lock.json
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          target: wasm32-unknown-unknown
+          cache: true
+          cache-workspaces: rust
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-pack
+      - name: Build the offline browser app
+        run: cd src_app && npm ci && npm run build
       - name: Verify metadata, search and export
         run: node scripts/check_index.mjs
       - name: Build the public site from the verified offline version
         run: node scripts/build_pages.mjs
-      - name: Test the offline app in Chrome
+      - name: Test offline JS and online WASM in Chrome
         run: |
           python3 -m venv "$RUNNER_TEMP/browser"
           "$RUNNER_TEMP/browser/bin/pip" install --quiet playwright==1.60.0

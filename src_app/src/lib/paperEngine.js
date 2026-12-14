@@ -12,46 +12,10 @@ import { equivalentRates, paperIdentifier, resolveTerm } from './icTerms.js'
 
 export const STORAGE_KEY = 'ieee_ssc_explorer_v1'
 
-// Restrained cool-neutral / slate topic labels (no rainbow pill spam)
-export const TOPIC_META = {
-  'RF射频/功放/混频器': { short: 'RF 射频' },
-  '天线/微波无源/电磁': { short: '天线 / 微波' },
-  '处理器/DSP/数字逻辑': { short: '处理器 / 数字' },
-  'PLL/DLL与时钟/频率合成': { short: 'PLL / 时钟' },
-  'ADC/DAC与数据转换': { short: '数据转换' },
-  '其他/待归类': { short: '其他' },
-  '存储器': { short: '存储器' },
-  '高速IO/SerDes与收发链路': { short: '高速 IO' },
-  '电源管理/电压转换': { short: '电源管理' },
-  '传感器/MEMS/生物医疗': { short: '传感 / 生物' },
-  '模拟电路基础': { short: '模拟基础' },
-  '图像传感器/成像': { short: '图像传感' },
-  '编辑部/索引/更正/评论': { short: '编辑部 / 更正' },
-  '器件/工艺/建模/可靠性': { short: '器件 / 工艺' },
-  '控制/动力学与系统理论': { short: '控制 / 系统' },
-  '信号/图像与通信算法': { short: '信号 / 算法' },
-  '滤波器': { short: '滤波器' },
-}
-
-export const TOPIC_DISPLAY_ORDER = [
-  'RF射频/功放/混频器',
-  '天线/微波无源/电磁',
-  '处理器/DSP/数字逻辑',
-  '滤波器',
-  'PLL/DLL与时钟/频率合成',
-  'ADC/DAC与数据转换',
-  '电源管理/电压转换',
-  '存储器',
-  '高速IO/SerDes与收发链路',
-  '器件/工艺/建模/可靠性',
-  '模拟电路基础',
-  '传感器/MEMS/生物医疗',
-  '图像传感器/成像',
-  '控制/动力学与系统理论',
-  '信号/图像与通信算法',
-  '其他/待归类',
-  '编辑部/索引/更正/评论',
-]
+export const TOPIC_META = rules.analytics.topicMeta
+export const TOPIC_DISPLAY_ORDER = rules.analytics.topicOrder
+const EXCLUDED_NORMAFFS = new Set(rules.analytics.excludedAffiliations)
+const EXCLUDED_AUTHORS = new Set(rules.analytics.excludedAuthors)
 
 export const QUICK_PRESETS = [
   { id: 'all', label: '全部', kind: 'reset' },
@@ -203,18 +167,6 @@ export function formatPageRange(pages) {
   const prefix = volume ? `vol. ${volume[1]}, ` : ''
   const label = /[-–—,]/.test(pagesOnly) ? 'pp.' : 'p.'
   return `${prefix}${label}\u202f${pagesOnly.replace(/[-–—]/g, '–')}`
-}
-
-const EXCLUDED_NORMAFFS = {
-  '': true,
-  '未获取': true,
-  '无署名（编辑部）': true,
-}
-
-const EXCLUDED_AUTHORS = {
-  '': true,
-  'Reality Labs': true,
-  'Meta': true,
 }
 
 const NAMED_ENTITIES = {
@@ -794,7 +746,7 @@ function makeTextAtom(raw, field, isPhrase) {
   }
 }
 
-function parsePageCount(pg) {
+export function parsePageCount(pg) {
   if (!pg) return 0
   const s = String(pg)
   const count = s.match(/^(\d+) pp\./i)
@@ -1079,7 +1031,7 @@ export function hydrateShard(shard, ctx, lazy = false) {
 }
 
 export function expandPaper(row) {
-  return row.read(row.index)
+  return row.read ? row.read(row.index) : row
 }
 
 export function shardMatches(meta, payload) {
@@ -2081,7 +2033,8 @@ function stripInlineFieldPrefix(query, re) {
 /**
  * Compute only actionable 1-click zero-result relaxations that genuinely recover > 0 papers.
  */
-export function computeZeroResultRecoveries(allRows, filters, userStore, parsedQuery) {
+export function computeZeroResultRecoveries(allRows, filters, userStore, parsedQuery,
+  countMatches = (nextFilters, parsed) => countMatchesFast(allRows, nextFilters, userStore, parsed)) {
   const candidates = []
   const tryCand = (id, label, patch, customPq) => {
     const nextF = { ...filters, ...patch }
@@ -2090,7 +2043,7 @@ export function computeZeroResultRecoveries(allRows, filters, userStore, parsedQ
       : patch.query !== undefined || patch.scope !== undefined
       ? parseQuery(nextF.query, nextF.isRegex, nextF.scope)
       : parsedQuery
-    const count = countMatchesFast(allRows, nextF, userStore, pq)
+    const count = countMatches(nextF, pq)
     if (count > 0) candidates.push({ id, label, count, patch })
   }
 
@@ -2266,7 +2219,7 @@ export function computeAnalytics(rows, db, { includeAgenda = false, summaryOnly 
     if (!summaryOnly && p.is_tech) {
       // One paper per displayed name, even when initials coincide within the byline.
       for (const name of new Set(p.authorList)) {
-        if (EXCLUDED_AUTHORS[name]) continue
+        if (EXCLUDED_AUTHORS.has(name)) continue
         let rec = authorMap.get(name)
         if (!rec) {
           rec = new Int32Array(nVenues + 1)
@@ -2297,7 +2250,7 @@ export function computeAnalytics(rows, db, { includeAgenda = false, summaryOnly 
     const tot = affTot[a]
     if (tot === 0) continue
     const aname = db.normAffs[a]
-    if (EXCLUDED_NORMAFFS[aname]) continue
+    if (EXCLUDED_NORMAFFS.has(aname)) continue
     affItems.push({ name: aname, total: tot, _idx: a })
   }
   affItems.sort((x, y) => y.total - x.total || (x.name < y.name ? -1 : 1))
@@ -2486,49 +2439,8 @@ function cleanBibPages(pg) {
 
 function getBibVenueInfo(venue, year) {
   const y = Number(year) || 2026
-  switch (venue) {
-    case 'JSSC':
-      return { isJournal: true, bib: 'IEEE Journal of Solid-State Circuits', ieee: 'IEEE J. Solid-State Circuits,' }
-    case 'OJ-SSCS':
-      return { isJournal: true, bib: 'IEEE Open Journal of the Solid-State Circuits Society', ieee: 'IEEE Open J. Solid-State Circuits Soc.,' }
-    case 'TCAS-I':
-      return y <= 2003
-        ? { isJournal: true, bib: 'IEEE Transactions on Circuits and Systems I: Fundamental Theory and Applications', ieee: 'IEEE Trans. Circuits Syst. I, Fundam. Theory Appl.,' }
-        : { isJournal: true, bib: 'IEEE Transactions on Circuits and Systems I: Regular Papers', ieee: 'IEEE Trans. Circuits Syst. I, Reg. Papers,' }
-    case 'TCAS-II':
-      return y <= 2003
-        ? { isJournal: true, bib: 'IEEE Transactions on Circuits and Systems II: Analog and Digital Signal Processing', ieee: 'IEEE Trans. Circuits Syst. II, Analog Digit. Signal Process.,' }
-        : { isJournal: true, bib: 'IEEE Transactions on Circuits and Systems II: Express Briefs', ieee: 'IEEE Trans. Circuits Syst. II, Exp. Briefs,' }
-    case 'TMTT':
-      return { isJournal: true, bib: 'IEEE Transactions on Microwave Theory and Techniques', ieee: 'IEEE Trans. Microw. Theory Techn.,' }
-    case 'MWCL':
-      if (y === 2000) return { isJournal: true, bib: 'IEEE Microwave and Guided Wave Letters', ieee: 'IEEE Microw. Guided Wave Lett.,' }
-      return y <= 2022
-        ? { isJournal: true, bib: 'IEEE Microwave and Wireless Components Letters', ieee: 'IEEE Microw. Wireless Compon. Lett.,' }
-        : { isJournal: true, bib: 'IEEE Microwave and Wireless Technology Letters', ieee: 'IEEE Microw. Wireless Technol. Lett.,' }
-    case 'JMW':
-      return { isJournal: true, bib: 'IEEE Journal of Microwaves', ieee: 'IEEE J. Microw.,' }
-    case 'ISSCC':
-      return { isJournal: false, bib: 'IEEE International Solid-State Circuits Conference (ISSCC)', ieee: 'in IEEE Int. Solid-State Circuits Conf. (ISSCC) Dig. Tech. Papers,' }
-    case 'CICC':
-      return { isJournal: false, bib: 'IEEE Custom Integrated Circuits Conference (CICC)', ieee: 'in Proc. IEEE Custom Integr. Circuits Conf. (CICC),' }
-    case 'VLSI':
-      return { isJournal: false, bib: 'IEEE Symposium on VLSI Technology and Circuits', ieee: 'in Proc. IEEE Symp. VLSI Technol. Circuits,' }
-    case 'VLSI-C':
-      return { isJournal: false, bib: 'Symposium on VLSI Circuits', ieee: 'in Symp. VLSI Circuits Dig. Tech. Papers,' }
-    case 'VLSI-T':
-      return { isJournal: false, bib: 'Symposium on VLSI Technology', ieee: 'in Symp. VLSI Technol. Dig. Tech. Papers,' }
-    case 'RFIC':
-      return { isJournal: false, bib: 'IEEE Radio Frequency Integrated Circuits Symposium (RFIC)', ieee: 'in Proc. IEEE Radio Freq. Integr. Circuits Symp. (RFIC),' }
-    case 'ESSERC':
-      return y <= 2023
-        ? { isJournal: false, bib: 'IEEE European Solid-State Circuits Conference (ESSCIRC)', ieee: 'in Proc. IEEE Eur. Solid-State Circuits Conf. (ESSCIRC),' }
-        : { isJournal: false, bib: 'IEEE European Solid-State Electronics Research Conference (ESSERC)', ieee: 'in Proc. IEEE Eur. Solid-State Electron. Res. Conf. (ESSERC),' }
-    case 'A-SSCC':
-      return { isJournal: false, bib: 'IEEE Asian Solid-State Circuits Conference (A-SSCC)', ieee: 'in Proc. IEEE Asian Solid-State Circuits Conf. (A-SSCC),' }
-    default:
-      return { isJournal: JOURNAL_VENUES.has(venue), bib: formatVenueAbbr(venue, y), ieee: `in ${formatVenueAbbr(venue, y)},` }
-  }
+  const info = rules.citationVenues[venue]?.find(period => y >= period.fromYear)?.info
+  return info || { isJournal: JOURNAL_VENUES.has(venue), bib: formatVenueAbbr(venue, y), ieee: 'in ' + formatVenueAbbr(venue, y) + ',' }
 }
 
 export function paperToBibTeX(paper, usedKeys) {

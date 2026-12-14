@@ -29,3 +29,9 @@ Thumbs.db
 svdb/
 
 _site/
+
+# Rust and browser acceleration artifacts are generated outside the tracked source.
+/rust/target/
+/rust/crates/ic-search-wasm/pkg/
+*.icidx
+*.wasm

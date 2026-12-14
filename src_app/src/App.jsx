@@ -93,7 +93,9 @@ export default function App() {
   const [initialRoute] = useState(() => readRoute(location.hash))
   const { packs, activePacks, preferred, urlPacks, applyRoute, togglePack } = usePacks(manifest, initialRoute)
   const activeVenueMeta = useMemo(() => venueMetaList.filter(m => activePacks.includes(m.pack)), [venueMetaList, activePacks])
-  const activeCorpusTotal = activeVenueMeta.reduce((sum, m) => sum + manifest.meta.byVenue[m.code].total, 0)
+  const activeCorpusTotal = manifest?.shards
+    .filter(shard => activePacks.includes(shard.pack))
+    .reduce((sum, shard) => sum + shard.count, 0) || 0
   const [filters, setFilters] = useState(initialRoute.filters)
   const exploreFilters = useRef(createDefaultFilters())
   const savedFilters = useRef({ ...createDefaultFilters(), tab: 'saved' })
@@ -219,7 +221,8 @@ export default function App() {
   const wantChart = filters.tab === 'insights' || (filters.tab === 'explore' && stripExpanded)
   const [opening, setOpening] = useState(() => Boolean(window.__ORANGEO2_INTRO__))
   const { db, allRows, activeTotal, openingCount, hydrateMs, shardsLoaded, shardsTotal, shardErrors, queryResult, sortedRows,
-    lastQueryMs, zeroRecoveries, analytics: computed, related, busy, error } =
+    lastQueryMs, zeroRecoveries, analytics: computed, related, busy, error, engineBackend, wasmMemoryBytes, remoteMode, loadVisibleRows,
+    getRowsByIds, getPaper, getRowAt, rowIndexForId } =
     useIndex(manifest, activePacks, preferred, filters, effectiveSortBy, effectiveSortDir, savedStore, wantChart, drawerKey, opening)
   const isLoadingShards = shardsLoaded < shardsTotal
   const incomplete = shardErrors.length > 0
@@ -230,6 +233,22 @@ export default function App() {
 
   const savedStats = useMemo(() => getSavedStats(userStore), [userStore])
   const { publishedTotal, agendaTotal } = useMemo(() => {
+    if (remoteMode) {
+      let published = 0, agenda = 0
+      for (const pack of activePacks) {
+        const packVenues = activeVenueMeta.filter(meta => meta.pack === pack)
+        const knownCount = packVenues.reduce((sum, meta) => sum + manifest.meta.byVenue[meta.code].total, 0)
+        const packCount = manifest.shards.filter(shard => shard.pack === pack)
+          .reduce((sum, shard) => sum + shard.count, 0)
+        for (const meta of packVenues) {
+          const counts = manifest.meta.byVenue[meta.code]
+          agenda += counts.agenda
+          published += filters.hideNonTech ? counts.technical : counts.annual + counts.tutorial
+        }
+        published += Math.max(0, packCount - knownCount)
+      }
+      return { publishedTotal: published, agendaTotal: agenda }
+    }
     let publishedTotal = 0, agendaTotal = 0
     for (const row of allRows) {
       if (!activePacks.includes(venueMetaByCode[row.venue]?.pack)) continue
@@ -237,26 +256,53 @@ export default function App() {
       else if (!filters.hideNonTech || row.is_tech) publishedTotal++
     }
     return { publishedTotal, agendaTotal }
-  }, [filters.hideNonTech, allRows, activePacks, venueMetaByCode])
+  }, [remoteMode, manifest, activeVenueMeta, filters.hideNonTech, allRows, activePacks, venueMetaByCode])
   const baseTotal = filters.recordScope === 'agenda' ? agendaTotal
     : filters.recordScope === 'published' ? publishedTotal : publishedTotal + agendaTotal
 
   // Keep drawer index in sync with current sortedRows
+  const [remoteDrawerPaper, setRemoteDrawerPaper] = useState(null)
+  const [remoteDrawerLoadedKey, setRemoteDrawerLoadedKey] = useState(null)
+  useEffect(() => {
+    let cancelled = false
+    if (!remoteMode || !drawerKey) {
+      setRemoteDrawerPaper(null)
+      setRemoteDrawerLoadedKey(null)
+      return () => { cancelled = true }
+    }
+    setRemoteDrawerPaper(null)
+    setRemoteDrawerLoadedKey(null)
+    getPaper(drawerKey).then(paper => {
+      if (!cancelled) {
+        setRemoteDrawerPaper(paper)
+        setRemoteDrawerLoadedKey(drawerKey)
+      }
+    }).catch(() => {
+      if (!cancelled) {
+        setRemoteDrawerPaper(null)
+        setRemoteDrawerLoadedKey(drawerKey)
+      }
+    })
+    return () => { cancelled = true }
+  }, [remoteMode, drawerKey, getPaper, shardsLoaded])
+
   const drawerIndex = useMemo(() => {
     if (!drawerKey) return -1
-    const index = sortedRows.findIndex(p => p._doi === drawerKey)
+    if (remoteMode && remoteDrawerPaper) return rowIndexForId(remoteDrawerPaper.id)
+    const index = sortedRows.findIndex(p => p?._doi === drawerKey)
     if (index >= 0) return index
     const path = paperLookupPath(drawerKey)
-    return sortedRows.findIndex(p => paperPath(p.doi) === path)
-  }, [sortedRows, drawerKey])
+    return sortedRows.findIndex(p => p && paperPath(p.doi) === path)
+  }, [sortedRows, drawerKey, remoteMode, remoteDrawerPaper, rowIndexForId])
 
   const drawerPaper = useMemo(() => {
     if (!drawerKey) return null
+    if (remoteMode) return remoteDrawerPaper
     const path = paperLookupPath(drawerKey)
     const ref = drawerIndex >= 0 ? sortedRows[drawerIndex] : allRows.find(p => p._doi === drawerKey) ||
       allRows.find(p => paperPath(p.doi) === path)
     return ref ? expandPaper(ref) : null
-  }, [drawerKey, drawerIndex, sortedRows, allRows])
+  }, [drawerKey, drawerIndex, sortedRows, allRows, remoteMode, remoteDrawerPaper])
 
   useEffect(() => {
     document.title = drawerPaper
@@ -265,19 +311,26 @@ export default function App() {
   }, [drawerPaper])
   const folderNames = useMemo(() => [...new Set(Object.values(userStore.folders))].sort(), [userStore.folders])
   useEffect(() => {
+    if (remoteMode && remoteDrawerLoadedKey !== drawerKey) return
     if (drawerPaperId && !drawerPaper && !isLoadingShards && !busy) {
       showToast(incomplete ? '部分刊物未加载，请刷新后重试' : '未找到链接中的题录')
       setDrawerPaperId(null)
     }
-  }, [drawerPaperId, drawerPaper, isLoadingShards, incomplete, busy, showToast])
+  }, [remoteMode, remoteDrawerLoadedKey, drawerKey, drawerPaperId, drawerPaper, isLoadingShards, incomplete, busy, showToast])
   // Expose lightweight read-only diagnostic handle for QA & verification
   useEffect(() => {
     if (busy) return
+    const getFilteredRows = () => remoteMode ? getRowsByIds(null) : sortedRows.map(expandPaper)
+    const getAllRows = () => remoteMode ? getRowsByIds(null, 'allRows') : allRows.map(expandPaper)
+    const exportDiagnostic = (format, rows) => rows ? format(rows)
+      : remoteMode ? getFilteredRows().then(format) : format(getFilteredRows())
     window.__EXPLORER_DIAG__ = {
       version: '2.5.0',
       recordScope: filters.recordScope,
       agendaCount: queryResult.facets?.agendaCount || 0,
       corpusTotal: activeTotal,
+      engineBackend,
+      wasmMemoryBytes,
       baseTotal,
       activePacks,
       filteredCount: sortedRows.length,
@@ -300,23 +353,24 @@ export default function App() {
       dakotaComponents: DAKOTA_COMPONENT_IDS,
       excludedComponents: EXCLUDED_DAKOTA_IDS,
       helpers: {
-        toCSV: (rows) => toCSV(rows || sortedRows.map(expandPaper)),
-        toBibTeX: (rows) => toBibTeX(rows || sortedRows.map(expandPaper)),
-        toJSON: (rows) => toJSON(rows || sortedRows.map(expandPaper)),
+        toCSV: rows => exportDiagnostic(toCSV, rows),
+        toBibTeX: rows => exportDiagnostic(toBibTeX, rows),
+        toJSON: rows => exportDiagnostic(toJSON, rows),
         toIEEECitation,
         escapeBibTeX,
-        getFilteredRows: () => sortedRows.map(expandPaper),
-        getAllRows: () => allRows.map(expandPaper),
+        getFilteredRows,
+        getAllRows,
       },
     }
     window.__PAPER_EXPLORER__ = {
-      getAllRows: () => allRows.map(expandPaper),
+      getAllRows,
+      getAllRowCount: () => activeTotal,
       isBookmarked: doi => Boolean(userStore.bookmarks?.[doi]),
     }
   }, [
     allRows, sortedRows, activeTotal, activePacks, baseTotal, hydrateMs, lastQueryMs, filters,
     effectiveSortBy, effectiveSortDir, parsedQuery.valid, parsedQuery.notice,
-    zeroRecoveries.length, savedStats.total, userStore, busy,
+    zeroRecoveries.length, savedStats.total, userStore, busy, remoteMode, engineBackend, wasmMemoryBytes, getRowsByIds,
   ])
 
   /* ---------- Filter & User Store Handlers ---------- */
@@ -344,8 +398,13 @@ export default function App() {
 
   const hiddenSelected = useMemo(() => {
     if (!selectedIds.size) return 0
-    return selectedIds.size - sortedRows.reduce((sum, row) => sum + Number(selectedIds.has(row.id)), 0)
-  }, [selectedIds, sortedRows])
+    if (!remoteMode) {
+      return selectedIds.size - sortedRows.reduce((sum, row) => sum + Number(Boolean(row && selectedIds.has(row.id))), 0)
+    }
+    let inResult = 0
+    for (const id of selectedIds) if (rowIndexForId(id) >= 0) inResult++
+    return selectedIds.size - inResult
+  }, [selectedIds, sortedRows, rowIndexForId, remoteMode])
 
   const searchHash = routeHash(filters, null, urlPacks)
   const pinned = userStore.searches.some(item => item.hash === searchHash)
@@ -587,38 +646,35 @@ export default function App() {
   }, [filterByAff, filterByAuthor, filterBySubtag, filterByProc])
 
   /* ---------- Exports & Backup / Restore ---------- */
-  const getExportTarget = useCallback(() => {
+  const getExportTarget = useCallback(async () => {
     if (selectedIds.size > 0) {
-      const picked = sortedRows.filter((p) => selectedIds.has(p.id))
-      if (picked.length < selectedIds.size) {
-        const visible = new Set(picked.map((p) => p.id))
-        picked.push(...allRows.filter((p) => selectedIds.has(p.id) && !visible.has(p.id)))
-      }
-      return { rows: picked.map(expandPaper), tag: `selected_${picked.length}` }
+      const rows = await getRowsByIds([...selectedIds], 'batch')
+      return { rows, tag: `selected_${rows.length}` }
     }
     if (busy || isLoadingShards) return { rows: [], tag: '' }
     const prefix = isLoadingShards || incomplete ? 'partial_' : ''
-    return { rows: sortedRows.map(expandPaper), tag: `${prefix}${filters.tab}_${sortedRows.length}` }
-  }, [selectedIds, allRows, sortedRows, filters.tab, isLoadingShards, incomplete, busy])
+    const rows = await getRowsByIds(null, 'exportRows')
+    return { rows, tag: `${prefix}${filters.tab}_${rows.length}` }
+  }, [selectedIds, filters.tab, isLoadingShards, incomplete, busy, getRowsByIds])
 
-  const handleExportCSV = useCallback((personal = false) => {
-    const { rows, tag } = getExportTarget()
+  const handleExportCSV = useCallback(async (personal = false) => {
+    const { rows, tag } = await getExportTarget()
     if (!rows.length) { showToast(busy || isLoadingShards ? '检索尚未完成，请稍后导出' : '当前无可导出记录'); return }
     const csv = toCSV(rows, personal === true ? { personal: userStore } : undefined)
     downloadBlob(csv, `ieee_ssc_${personal === true ? 'personal_' : ''}${tag}_${makeTimestampSlug()}.csv`, 'text/csv;charset=utf-8')
     showToast(`已导出 ${rows.length.toLocaleString()} 条 CSV（UTF-8 BOM）`)
   }, [getExportTarget, userStore, showToast])
 
-  const handleExportBib = useCallback(() => {
-    const { rows, tag } = getExportTarget()
+  const handleExportBib = useCallback(async () => {
+    const { rows, tag } = await getExportTarget()
     if (!rows.length) { showToast(busy || isLoadingShards ? '检索尚未完成，请稍后导出' : '当前无可导出记录'); return }
     const bib = toBibTeX(rows)
     downloadBlob(bib, `ieee_ssc_${tag}_${makeTimestampSlug()}.bib`, 'application/x-bibtex;charset=utf-8')
     showToast(`已导出 ${rows.length.toLocaleString()} 条 BibTeX`)
   }, [getExportTarget, showToast])
 
-  const handleExportJSON = useCallback((personal = false) => {
-    const { rows, tag } = getExportTarget()
+  const handleExportJSON = useCallback(async (personal = false) => {
+    const { rows, tag } = await getExportTarget()
     if (!rows.length) { showToast(busy || isLoadingShards ? '检索尚未完成，请稍后导出' : '当前无可导出记录'); return }
     const json = toJSON(rows, personal === true ? { personal: userStore } : undefined)
     downloadBlob(json, `ieee_ssc_${personal === true ? 'personal_' : ''}${tag}_${makeTimestampSlug()}.json`, 'application/json;charset=utf-8')
@@ -659,16 +715,17 @@ export default function App() {
     reader.readAsText(file, 'utf-8')
   }, [showToast])
 
-  const handleBatchBookmark = useCallback(() => {
-    const targets = allRows.filter((p) => selectedIds.has(p.id) && p.doi)
-    if (!targets.length) return
+  const handleBatchBookmark = useCallback(async () => {
+    const targets = await getRowsByIds([...selectedIds], 'batch')
+    const papers = targets.filter(p => p.doi)
+    if (!papers.length) return
     setUserStore((prev) => {
       const nextBm = { ...prev.bookmarks }
-      for (const p of targets) nextBm[p.doi] = true
+      for (const p of papers) nextBm[p.doi] = true
       return { ...prev, bookmarks: nextBm }
     })
-    showToast(`已批量收藏 ${targets.length} 条记录`)
-  }, [allRows, selectedIds, showToast])
+    showToast(`已批量收藏 ${papers.length} 条记录`)
+  }, [selectedIds, getRowsByIds, setUserStore, showToast])
 
   /* ---------- Global Keyboard Shortcuts ---------- */
   useEffect(() => {
@@ -732,15 +789,18 @@ export default function App() {
           listRef.current?.scrollToIndex(next)
           return next
         })
-      } else if (e.key === 'Enter' && drawerPaperId === null && focusedIndex >= 0 && sortedRows[focusedIndex]) {
+      } else if (e.key === 'Enter' && drawerPaperId === null && focusedIndex >= 0) {
         e.preventDefault()
-        setDrawerPaperId(sortedRows[focusedIndex].doi)
+        getRowAt(focusedIndex).then(row => { if (row?.doi) setDrawerPaperId(row.doi) })
       } else if (e.key.toLowerCase() === 'b') {
         const target =
           drawerPaper || (focusedIndex >= 0 ? sortedRows[focusedIndex] : null)
         if (target?.doi) {
           e.preventDefault()
           handleToggleBookmark(target.doi)
+        } else if (focusedIndex >= 0) {
+          e.preventDefault()
+          getRowAt(focusedIndex).then(row => { if (row?.doi) handleToggleBookmark(row.doi) })
         }
       }
     }
@@ -751,6 +811,7 @@ export default function App() {
     showShortcuts,
     drawerPaperId,
     sortedRows,
+    getRowAt,
     focusedIndex,
     drawerPaper,
     handleToggleBookmark,
@@ -1090,7 +1151,7 @@ export default function App() {
 
   // Start indexing right away. Keep expensive widgets out of the first video frame.
   const showOpening = opening && isLoadingShards && !error && !incomplete
-  const film = <OpeningFilm loading={showOpening} loaded={openingCount ?? allRows.length}
+  const film = <OpeningFilm loading={showOpening} loaded={openingCount ?? (remoteMode ? activeTotal : allRows.length)}
     total={activeCorpusTotal} onSkip={skipOpening} onPrepare={prepareHome} />
   if (showOpening && !homePrepared) return <div className="ex-app">{film}</div>
 
@@ -1603,16 +1664,16 @@ export default function App() {
                   </span>
                   <div className="ex-batch-ops">
                     <button type="button" className="ex-btn-sm is-primary"
-                      onClick={() => setComparison(getExportTarget().rows)}>论文对比</button>
-                    <button type="button" className="ex-btn-sm" onClick={() => {
-                      const rows = getExportTarget().rows
+                      onClick={async () => setComparison((await getExportTarget()).rows)}>论文对比</button>
+                    <button type="button" className="ex-btn-sm" onClick={async () => {
+                      const rows = (await getExportTarget()).rows
                       copyLink({ ...createDefaultFilters(), papers: rows.map(p => p.doi),
                         hideNonTech: rows.every(p => p.is_tech || p.isAgenda) })
                     }}>复制清单链接</button>
-                    <form className="ex-folder-form" onSubmit={e => {
+                    <form className="ex-folder-form" onSubmit={async e => {
                       e.preventDefault()
                       const name = e.currentTarget.elements.folder.value.trim()
-                      if (name) assignFolder(getExportTarget().rows, name)
+                      if (name) assignFolder((await getExportTarget()).rows, name)
                     }}>
                       <input name="folder" aria-label="批量收藏文件夹" list="ex-folders" maxLength={64} placeholder="文件夹名称" />
                       <button type="submit" className="ex-btn-sm">加入文件夹</button>
@@ -1716,6 +1777,7 @@ export default function App() {
                   <VirtualPaperList
                     ref={listRef}
                     rows={sortedRows}
+                        onVisibleRange={loadVisibleRows}
                     scope={filters.scope}
                     saved={filters.tab === 'saved'}
                     loading={isLoadingShards || busy}
@@ -1798,17 +1860,21 @@ export default function App() {
         onPrev={() => {
           if (drawerIndex > 0) {
             const nextIdx = drawerIndex - 1
-            setDrawerPaperId(sortedRows[nextIdx].doi)
-            setFocusedIndex(nextIdx)
-            listRef.current?.scrollToIndex(nextIdx)
+            getRowAt(nextIdx).then(row => {
+              if (row?.doi) setDrawerPaperId(row.doi)
+              setFocusedIndex(nextIdx)
+              listRef.current?.scrollToIndex(nextIdx)
+            })
           }
         }}
         onNext={() => {
           if (drawerIndex >= 0 && drawerIndex < sortedRows.length - 1) {
             const nextIdx = drawerIndex + 1
-            setDrawerPaperId(sortedRows[nextIdx].doi)
-            setFocusedIndex(nextIdx)
-            listRef.current?.scrollToIndex(nextIdx)
+            getRowAt(nextIdx).then(row => {
+              if (row?.doi) setDrawerPaperId(row.doi)
+              setFocusedIndex(nextIdx)
+              listRef.current?.scrollToIndex(nextIdx)
+            })
           }
         }}
         parsedQuery={parsedQuery}
