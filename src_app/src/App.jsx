@@ -19,6 +19,10 @@ import { InsightsView } from './components/InsightsView.jsx'
 import { ShortcutsModal } from './components/ShortcutsModal.jsx'
 import { VirtualPaperList } from './components/VirtualPaperList.jsx'
 import {
+  META_TOPICS,
+  OPTICAL_ONLY_PROCS,
+  OPTICAL_ONLY_SUBTAGS,
+  OPTICAL_TOPICS,
   SEARCH_SCOPES,
   SORT_OPTIONS,
   TOPIC_DISPLAY_ORDER,
@@ -60,14 +64,15 @@ const NON_TECH_TOPIC = '编辑部/索引/更正/评论'
 const YEARS_2000_2026 = Array.from({ length: 27 }, (_, i) => 2000 + i)
 const SEARCH_PHRASES = [
   'ISSCC 2025 SAR ADC',
+  'OFC 2025 CPO',
+  '硅光 铌酸锂 MZM',
   '13.56 MHz 整流器',
   '上海交通大学 LDO',
   '(buck OR boost) 28nm',
   'doherty PA venue:TMTT',
+  'venue:cleo-all frequency comb',
   '(GAA OR CFET) venue:VLSI',
-  'delta-sigma ADC',
   'author:Makinwa year:2020-2026',
-  'aff:KAIST proc:28nm',
 ]
 
 const VENUE_GROUP_DEFS = [
@@ -177,9 +182,39 @@ export default function App() {
   }, [applyRoute])
 
   function changePack(pack) {
+    const turningOff = activePacks.includes(pack)
+    const nextPacks = turningOff
+      ? activePacks.filter(id => id !== pack)
+      : packs.map(p => p.id).filter(id => id === pack || activePacks.includes(id))
     togglePack(pack)
-    if (activePacks.includes(pack)) {
-      setFilters(prev => ({ ...prev, venues: prev.venues.filter(code => venueMetaByCode[code]?.pack !== pack) }))
+
+    const nextHasOptics = nextPacks.some(id => id === 'optics_core' || id === 'optics_broad')
+    const nextHasIcRf = nextPacks.some(id => id === 'ic' || id === 'rf')
+    const optTopicSet = new Set(OPTICAL_TOPICS)
+    const metaTopicSet = new Set(META_TOPICS)
+    const optSubtagSet = new Set(OPTICAL_ONLY_SUBTAGS)
+    const optProcSet = new Set(OPTICAL_ONLY_PROCS)
+
+    if (turningOff) {
+      setFilters(prev => ({
+        ...prev,
+        venues: prev.venues.filter(code => venueMetaByCode[code]?.pack !== pack),
+        topics: prev.topics.filter(t => metaTopicSet.has(t) || (optTopicSet.has(t) ? nextHasOptics : nextHasIcRf)),
+        subtags: nextHasOptics ? prev.subtags : prev.subtags.filter(t => !optSubtagSet.has(t)),
+        procs: nextHasOptics ? prev.procs : prev.procs.filter(p => !optProcSet.has(p)),
+      }))
+    } else {
+      const confCodes = activeVenueMeta.filter(m => m.group === 'conference').map(m => m.code)
+      const jourCodes = activeVenueMeta.filter(m => m.group === 'journal').map(m => m.code)
+      const isOnlyConf = confCodes.length > 0 && filters.venues.length === confCodes.length && confCodes.every(v => filters.venues.includes(v))
+      const isOnlyJour = jourCodes.length > 0 && filters.venues.length === jourCodes.length && jourCodes.every(v => filters.venues.includes(v))
+      if (isOnlyConf || isOnlyJour) {
+        const targetGroup = isOnlyConf ? 'conference' : 'journal'
+        const added = venueMetaList.filter(m => m.pack === pack && m.group === targetGroup).map(m => m.code)
+        if (added.length) {
+          setFilters(prev => ({ ...prev, venues: [...new Set([...prev.venues, ...added])] }))
+        }
+      }
     }
   }
 
@@ -930,30 +965,73 @@ export default function App() {
     handleBackupUser,
   ])
 
+  const hasActiveOptics = activePacks.some(id => id === 'optics_core' || id === 'optics_broad')
+  const hasActiveIcRf = activePacks.some(id => id === 'ic' || id === 'rf')
+
+  const packMetaById = useMemo(() => {
+    const out = {}
+    for (const pack of packs) {
+      const members = venueMetaList.filter(m => m.pack === pack.id)
+      const paperCount = manifest?.shards
+        .filter(s => s.pack === pack.id)
+        .reduce((sum, s) => sum + s.count, 0) || 0
+      out[pack.id] = {
+        venueCount: members.length,
+        paperCount,
+        venues: members.map(m => m.code),
+      }
+    }
+    return out
+  }, [packs, venueMetaList, manifest])
+
   const topicTabItems = useMemo(() => {
     if (!db || !facets) return []
     const idxMap = Object.fromEntries(db.topics.map((t, i) => [t, i]))
-    return TOPIC_DISPLAY_ORDER.filter((t) => idxMap[t] !== undefined).map((t) => ({
-      value: t,
-      label: TOPIC_META[t]?.short || t,
-      count: facets.topicCounts[idxMap[t]] || 0,
-      title: t,
-    }))
-  }, [db, facets])
+    const optSet = new Set(OPTICAL_TOPICS)
+    const metaSet = new Set(META_TOPICS)
+    const selected = new Set(filters.topics)
+    const ordered = [
+      ...TOPIC_DISPLAY_ORDER.filter(t => !optSet.has(t) && !metaSet.has(t)),
+      ...OPTICAL_TOPICS,
+      ...META_TOPICS,
+    ]
+    return ordered
+      .filter((t) => idxMap[t] !== undefined)
+      .map((t) => ({
+        value: t,
+        label: TOPIC_META[t]?.short || t,
+        count: facets.topicCounts[idxMap[t]] || 0,
+        title: t,
+        domain: optSet.has(t) ? 'optics' : metaSet.has(t) ? 'meta' : 'ic',
+      }))
+      .filter((item) => {
+        if (selected.has(item.value) || item.count > 0) return true
+        if (item.domain === 'optics') return hasActiveOptics
+        if (item.domain === 'ic') return hasActiveIcRf
+        if (item.value === '编辑部/索引/更正/评论') return !filters.hideNonTech
+        return true
+      })
+  }, [db, facets, filters.topics, filters.hideNonTech, hasActiveOptics, hasActiveIcRf])
 
   const subtagComboItems = useMemo(() => {
     if (!db || !facets) return []
+    const optOnly = new Set(OPTICAL_ONLY_SUBTAGS)
+    const selected = new Set(filters.subtags)
     return db.subtags
       .map((label, i) => ({ value: label, label, count: facets.subtagCounts[i] || 0 }))
+      .filter(item => selected.has(item.value) || item.count > 0 || (hasActiveOptics && optOnly.has(item.value)) || (hasActiveIcRf && !optOnly.has(item.value)))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
-  }, [db, facets])
+  }, [db, facets, filters.subtags, hasActiveOptics, hasActiveIcRf])
 
   const procComboItems = useMemo(() => {
     if (!db || !facets) return []
+    const optOnly = new Set(OPTICAL_ONLY_PROCS)
+    const selected = new Set(filters.procs)
     return db.procs
       .map((label, i) => ({ value: label, label, count: facets.procCounts[i] || 0 }))
+      .filter(item => selected.has(item.value) || item.count > 0 || (hasActiveOptics && optOnly.has(item.value)) || (hasActiveIcRf && !optOnly.has(item.value)))
       .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
-  }, [db, facets])
+  }, [db, facets, filters.procs, hasActiveOptics, hasActiveIcRf])
 
   // Compact strip series & ranking data
   const stripBrushSeries = useMemo(() => {
@@ -1185,12 +1263,14 @@ export default function App() {
           >
             <img className="ex-site-mark" src="./data/brand/OrangeO2-Mark.svg" width="38" height="34" alt="O²" />
             <span className="ex-brand-text">
-              <span className="ex-brand-en">IEEE 集成电路与微波论文库</span>
-              <span className="ex-brand-short">IEEE IC 论文库</span>
+              <span className="ex-brand-en">集成电路 · 射频 · 光子学论文库</span>
+              <span className="ex-brand-short">IC · RF · 光学论文库</span>
               <span className="ex-brand-cn">
                 {isLoadingShards && !error
                   ? <span data-testid="shard-progress">加载题录 {shardsLoaded}/{shardsTotal}</span>
-                  : activeVenueMeta.length + ' 刊（2000–2026）'}
+                  : activeVenueMeta.length < venueMetaList.length
+                  ? `已启用 ${activeVenueMeta.length} / ${venueMetaList.length} 刊（2000–2026）`
+                  : `${activeVenueMeta.length} 刊（2000–2026）`}
               </span>
             </span>
           </button>
@@ -1406,7 +1486,7 @@ export default function App() {
                         }}
                         onClear={() => setFilters((p) => ({ ...p, query: '' }))}
                         phrases={filters.tab === 'saved' ? ['搜索收藏中的题录和笔记'] : SEARCH_PHRASES}
-                        focusedPlaceholder={filters.tab === 'saved' ? '搜索收藏中的题录和笔记' : '试试 2025 ISSCC SAR ADC、无线供电、SJTU 或 DOI 链接'}
+                        focusedPlaceholder={filters.tab === 'saved' ? '搜索收藏中的题录和笔记' : '试试 2025 ISSCC SAR ADC、OFC 硅光 CPO、无线供电或 DOI 链接'}
                         ariaLabel="搜索论文"
                         radius={12}
                         borderColor={!parsedQuery.valid ? '#DC2626' : '#E5E7EB'}
@@ -1495,7 +1575,8 @@ export default function App() {
                 )}
                 <FilterBar key={filters.tab} filters={filters} setFilters={setFilters}
                   db={db} venues={activeVenueMeta} facets={facets}
-                  packs={packs} activePacks={activePacks} onPackChange={changePack} total={sortedRows.length}
+                  packs={packs} activePacks={activePacks} packMeta={packMetaById} isLoadingShards={isLoadingShards}
+                  onPackChange={changePack} total={sortedRows.length}
                   groups={venueGroups} activeGroup={activeVenueGroup}
                   topicItems={topicTabItems} subtagItems={subtagComboItems} procItems={procComboItems}
                   toggleTopic={toggleTopic} onYears={handleChangeYearRange}

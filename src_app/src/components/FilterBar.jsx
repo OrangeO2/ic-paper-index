@@ -35,72 +35,220 @@ export function MatchMode({ value, onChange, label }) {
     options={[{ value: 'or', label: '满足任一' }, { value: 'and', label: '同时满足' }]} />
 }
 
-function SourceFilters({ filters, groups, activeGroup, venues, facets, update, packs, activePacks, onPackChange }) {
+const PACK_COLORS = {
+  ic: '#18181B',
+  rf: '#DC2626',
+  optics_core: '#0284C7',
+  optics_broad: '#7C3AED',
+}
+const isOpticalPack = pack => pack === 'optics_core' || pack === 'optics_broad'
+
+function PackBar({ packs, activePacks, packMeta, isLoadingShards, onPackChange }) {
+  if (!packs.length) return null
+  return <div className="ex-pack-bar" role="group" aria-label="领域分包">
+    {packs.map(pack => {
+      const active = activePacks.includes(pack.id)
+      const meta = packMeta?.[pack.id]
+      const countText = meta
+        ? (active ? `${meta.venueCount}刊` : `+${meta.venueCount}刊`)
+        : ''
+      const preview = meta?.venues?.length
+        ? `含 ${meta.venues.slice(0, 6).join('、')}${meta.venues.length > 6 ? ' 等' : ''} ${meta.venueCount} 刊（${meta.paperCount.toLocaleString()} 条）`
+        : pack.label
+      const tip = (active ? '已启用，点击收起 · ' : '点击按需加载 · ') + preview
+      return <button key={pack.id} type="button" className="ex-pack-pill"
+        data-testid={'pack-' + pack.id} aria-pressed={active} title={tip}
+        onClick={() => onPackChange(pack.id)}>
+        <span className="ex-pack-state" aria-hidden="true">
+          {active ? <span className="ex-venue-dot" style={{ backgroundColor: PACK_COLORS[pack.id] || '#18181B' }} /> : '+'}
+        </span>
+        <span className="ex-pack-label">{pack.label}</span>
+        {countText && <span className="ex-count-mono">{countText}</span>}
+      </button>
+    })}
+    {isLoadingShards && <span className="ex-pack-loading" role="status" aria-live="polite">加载分包中…</span>}
+  </div>
+}
+
+function SourceFilters({ filters, groups, activeGroup, venues, facets, update }) {
   const selected = filters.venues
   function toggle(code) {
     const next = selected.includes(code) ? selected.filter(v => v !== code) : [...selected, code]
     update({ venues: next.length === venues.length ? [] : next })
   }
+  function toggleSubset(codes) {
+    if (!codes.length) return
+    if (!selected.length) {
+      update({ venues: codes.length === venues.length ? [] : codes })
+      return
+    }
+    const allIn = codes.every(c => selected.includes(c))
+    const next = allIn
+      ? selected.filter(c => !codes.includes(c))
+      : [...new Set([...selected, ...codes])]
+    update({ venues: next.length === venues.length ? [] : next })
+  }
+  const typeValues = new Set(['ALL', 'CONF', 'JOUR'])
+  const typeGroups = groups.filter(g => typeValues.has(g.value))
+  const seriesGroups = groups.filter(g => !typeValues.has(g.value))
+  const typeValue = activeGroup && typeValues.has(activeGroup.value) ? activeGroup.value : 'custom'
+  const typeOptions = typeValue === 'custom'
+    ? [...typeGroups, { label: '自选', value: 'custom' }]
+    : typeGroups
+
   return <div data-testid="venue-pill-bar">
-    {packs.length > 0 && <Row label="领域分包">
-      <div className="ex-venue-pills" role="group" aria-label="领域分包">
-        {packs.map(pack => <button key={pack.id} type="button" className="ex-venue-pill"
-          data-testid={'pack-' + pack.id} aria-pressed={activePacks.includes(pack.id)}
-          onClick={() => onPackChange(pack.id)}>{pack.label}</button>)}
-      </div>
-    </Row>}
     {venues.length > 0 && <>
-    <Row label="来源分组">
-      <SmartToggleSwitch size="sm" className="ex-segments ex-venue-groups" ariaLabel="刊物分组筛选"
-        value={activeGroup?.value || 'custom'}
-        options={activeGroup ? groups : [...groups, { label: '自选', value: 'custom' }]}
-        onChange={value => {
-          const group = groups.find(g => g.value === value)
-          if (group) update({ venues: group.venues })
-        }} />
+    <Row label="快速筛选">
+      <div className="ex-source-quick-head">
+        <SmartToggleSwitch size="sm" className="ex-segments ex-venue-groups" ariaLabel="刊物分组筛选"
+          value={typeValue} options={typeOptions}
+          onChange={value => {
+            const group = typeGroups.find(g => g.value === value)
+            if (group) update({ venues: group.venues })
+          }} />
+        {selected.length > 0 && <span className="ex-source-selection-meta">
+          已选 <strong>{selected.length}</strong> / {venues.length} 刊
+          <button type="button" className="ex-link-btn" onClick={() => update({ venues: [] })}>清空</button>
+        </span>}
+      </div>
+      {seriesGroups.length > 1 && <div className="ex-venue-pills ex-series-pills" role="group" aria-label="学科与会议系列">
+        {seriesGroups.map(g => {
+          const isActive = activeGroup?.value === g.value
+          return <button key={g.value} type="button" className="ex-venue-pill ex-series-pill"
+            aria-pressed={isActive}
+            onClick={() => update({ venues: isActive ? [] : g.venues })}>
+            {g.label}
+            <span className="ex-count-mono">{g.venues.length}</span>
+          </button>
+        })}
+      </div>}
     </Row>
-    {['conference', 'journal'].filter(type => venues.some(m => m.group === type)).map(type => (
-      <Row key={type} label={type === 'conference' ? '会议' : '期刊'}>
-        <div className="ex-venue-pills">
-          {venues.filter(m => m.group === type).map(m => (
-            <button key={m.code} type="button" aria-pressed={selected.includes(m.code)}
-              className="ex-venue-pill" data-testid={'venue-pill-' + m.code}
-              onClick={() => toggle(m.code)} title={[m.fullName || m.code, m.note].filter(Boolean).join(' · ')}>
-              <span className="ex-venue-dot" style={{ backgroundColor: m.color }} />
-              {m.label || m.code}
-              <span className="ex-count-mono">{(facets.venueCounts[m.code] || 0).toLocaleString()}</span>
-            </button>
-          ))}
-        </div>
-      </Row>
-    ))}
+    {['conference', 'journal'].filter(type => venues.some(m => m.group === type)).map(type => {
+      const list = venues.filter(m => m.group === type)
+      const listCodes = list.map(m => m.code)
+      const allInRow = selected.length > 0 && listCodes.every(c => selected.includes(c))
+      const icList = list.filter(m => !isOpticalPack(m.pack))
+      const optList = list.filter(m => isOpticalPack(m.pack))
+      const splitDomains = icList.length > 0 && optList.length > 0
+      const subgroups = splitDomains
+        ? [
+            { id: 'ic', label: '电学 / 射频', items: icList },
+            { id: 'optics', label: '光通信 / 光子学', items: optList },
+          ]
+        : [{ id: 'all', label: '', items: list }]
+      return (
+        <Row key={type} label={<span className="ex-row-key-stack">
+          <span>{type === 'conference' ? '会议' : '期刊'}</span>
+          <button type="button" className="ex-mini-toggle"
+            aria-pressed={allInRow}
+            title={allInRow ? '取消本组已选' : `勾选全部${type === 'conference' ? '会议' : '期刊'}`}
+            onClick={() => toggleSubset(listCodes)}>
+            {allInRow ? '取消全选' : '全选'}
+          </button>
+        </span>}>
+          <div className="ex-domain-groups">
+            {subgroups.map(sub => {
+              const subCodes = sub.items.map(m => m.code)
+              const subAllIn = selected.length > 0 && subCodes.every(c => selected.includes(c))
+              return <div key={sub.id} className="ex-domain-subgroup">
+                {sub.label && <button type="button" className="ex-subgroup-head"
+                  data-testid={`venue-subgroup-${type}-${sub.id}`}
+                  aria-pressed={subAllIn}
+                  title={`一键${subAllIn ? '取消' : '选中'}全部${sub.label}${type === 'conference' ? '会议' : '期刊'}`}
+                  onClick={() => toggleSubset(subCodes)}>
+                  <span>{sub.label}</span>
+                  <span className="ex-count-mono">{sub.items.length}刊</span>
+                </button>}
+                <div className="ex-venue-pills">
+                  {sub.items.map(m => (
+                    <button key={m.code} type="button" aria-pressed={selected.includes(m.code)}
+                      className="ex-venue-pill" data-testid={'venue-pill-' + m.code}
+                      onClick={() => toggle(m.code)} title={[m.fullName || m.code, m.note].filter(Boolean).join(' · ')}>
+                      <span className="ex-venue-dot" style={{ backgroundColor: m.color }} />
+                      {m.label || m.code}
+                      <span className="ex-count-mono">{(facets.venueCounts[m.code] || 0).toLocaleString()}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            })}
+          </div>
+        </Row>
+      )
+    })}
     </>}
   </div>
 }
 
 function ResearchFilters({ filters, update, topicItems, subtagItems, toggleTopic, activePacks }) {
   const presets = activeQuickPresets(activePacks).filter(p => p.kind === 'subtags')
+  const icPresets = presets.filter(p => p.domain !== 'optics')
+  const optPresets = presets.filter(p => p.domain === 'optics')
+  const splitPresets = icPresets.length > 0 && optPresets.length > 0
+
+  const icTopics = topicItems.filter(t => t.domain === 'ic')
+  const optTopics = topicItems.filter(t => t.domain === 'optics')
+  const metaTopics = topicItems.filter(t => t.domain === 'meta')
+  const splitTopics = icTopics.length > 0 && optTopics.length > 0
+  const hasOptics = activePacks.some(isOpticalPack)
+
+  function handlePresetToggle(id) {
+    const next = applyPresetToggle(filters, id)
+    update({ subtags: next.subtags, subtagMode: filters.subtags.length ? filters.subtagMode : 'or' })
+  }
+
   return <>
-    <Row label="常用方向">
-      <div data-testid="ic-presets">
-        <CMSFilterTabs items={presets.map(p => ({ value: p.id, label: p.label }))}
-          multiple selected={presets.filter(p => isPresetActive(filters, p)).map(p => p.id)}
-          showAll={false} pillPaddingX={10} pillPaddingY={5}
-          onToggle={id => {
-            const next = applyPresetToggle(filters, id)
-            update({ subtags: next.subtags, subtagMode: filters.subtags.length ? filters.subtagMode : 'or' })
-          }} />
+    {presets.length > 0 && <Row label="常用方向">
+      <div data-testid="ic-presets" className="ex-domain-groups">
+        {splitPresets ? <>
+          <div className="ex-domain-subgroup">
+            <span className="ex-subgroup-label">电学 / 射频</span>
+            <CMSFilterTabs items={icPresets.map(p => ({ value: p.id, label: p.label }))}
+              multiple selected={icPresets.filter(p => isPresetActive(filters, p)).map(p => p.id)}
+              showAll={false} pillPaddingX={10} pillPaddingY={5} onToggle={handlePresetToggle} />
+          </div>
+          <div className="ex-domain-subgroup">
+            <span className="ex-subgroup-label">光通信 / 光子学</span>
+            <CMSFilterTabs items={optPresets.map(p => ({ value: p.id, label: p.label }))}
+              multiple selected={optPresets.filter(p => isPresetActive(filters, p)).map(p => p.id)}
+              showAll={false} pillPaddingX={10} pillPaddingY={5} onToggle={handlePresetToggle} />
+          </div>
+        </> : (
+          <CMSFilterTabs items={presets.map(p => ({ value: p.id, label: p.label }))}
+            multiple selected={presets.filter(p => isPresetActive(filters, p)).map(p => p.id)}
+            showAll={false} pillPaddingX={10} pillPaddingY={5} onToggle={handlePresetToggle} />
+        )}
       </div>
-    </Row>
+    </Row>}
     <Row label="细分方向">
       <MultiSelectCombobox items={subtagItems} selected={filters.subtags}
-        onChange={subtags => update({ subtags })} placeholder="查找细分方向，如比较器、SAR ADC…" />
+        onChange={subtags => update({ subtags })}
+        placeholder={hasOptics ? '查找细分方向，如 SAR ADC、硅光、CPO、TFLN…' : '查找细分方向，如比较器、SAR ADC、WPT…'} />
       {filters.subtags.length > 1 && <MatchMode label="组合方向" value={filters.subtagMode}
         onChange={subtagMode => update({ subtagMode })} />}
     </Row>
     <Row label="主题分类">
-      <CMSFilterTabs items={topicItems} multiple selected={filters.topics} showAll={false}
-        pillPaddingX={10} pillPaddingY={4} onToggle={toggleTopic} />
+      <div className="ex-domain-groups" data-testid="topic-filter-groups">
+        {splitTopics ? <>
+          <div className="ex-domain-subgroup">
+            <span className="ex-subgroup-label">电学 / 射频</span>
+            <CMSFilterTabs items={icTopics} multiple selected={filters.topics} showAll={false}
+              pillPaddingX={10} pillPaddingY={4} onToggle={toggleTopic} />
+          </div>
+          <div className="ex-domain-subgroup">
+            <span className="ex-subgroup-label">光通信 / 光子学</span>
+            <CMSFilterTabs items={optTopics} multiple selected={filters.topics} showAll={false}
+              pillPaddingX={10} pillPaddingY={4} onToggle={toggleTopic} />
+          </div>
+          {metaTopics.length > 0 && <div className="ex-domain-subgroup">
+            <CMSFilterTabs items={metaTopics} multiple selected={filters.topics} showAll={false}
+              pillPaddingX={10} pillPaddingY={4} onToggle={toggleTopic} />
+          </div>}
+        </> : (
+          <CMSFilterTabs items={topicItems} multiple selected={filters.topics} showAll={false}
+            pillPaddingX={10} pillPaddingY={4} onToggle={toggleTopic} />
+        )}
+      </div>
     </Row>
   </>
 }
@@ -196,7 +344,7 @@ function RecordFilters({ filters: f, update, facets, db }) {
 }
 
 export function FilterBar({ filters: f, setFilters, venues, groups, activeGroup, facets, db,
-  topicItems, subtagItems, procItems, toggleTopic, onYears, onReset, total, packs, activePacks, onPackChange }) {
+  topicItems, subtagItems, procItems, toggleTopic, onYears, onReset, total, packs, activePacks, packMeta, isLoadingShards, onPackChange }) {
   const [panel, setPanel] = useState(null)
   const [height, setHeight] = useState(0)
   const root = useRef(null)
@@ -258,6 +406,8 @@ export function FilterBar({ filters: f, setFilters, venues, groups, activeGroup,
   }
 
   return <MotionConfig reducedMotion="user"><div className="ex-filters" ref={root}>
+    <PackBar packs={packs} activePacks={activePacks} packMeta={packMeta}
+      isLoadingShards={isLoadingShards} onPackChange={onPackChange} />
     <div className="ex-filter-rail" role="group" aria-label="论文筛选">
       {tabs.map(([key, label, short, applied]) => (
         <button type="button" key={key} id={id + key} className="ex-filter-trigger"
@@ -284,16 +434,15 @@ export function FilterBar({ filters: f, setFilters, venues, groups, activeGroup,
           transition={reduced ? { duration: 0 } : { duration: .17, ease: [.2, 0, 0, 1] }}>
           <div className="ex-filter-sheet">
             {panel === 'venues' && <SourceFilters filters={f} groups={groups} activeGroup={activeGroup}
-              venues={venues} facets={facets} update={update}
-              packs={packs} activePacks={activePacks} onPackChange={onPackChange} />}
+              venues={venues} facets={facets} update={update} />}
             {panel === 'topics' && <ResearchFilters filters={f} update={update}
               topicItems={topicItems} subtagItems={subtagItems} toggleTopic={toggleTopic} activePacks={activePacks} />}
             {panel === 'years' && <YearFilters range={f.yearRange} onYears={onYears} />}
             {panel === 'records' && <RecordFilters filters={f} update={update} facets={facets} db={db} />}
             {panel === 'more' && <>
-              <Row label="工艺节点">
+              <Row label={activePacks.some(isOpticalPack) ? '工艺与平台' : '工艺节点'}>
                 <MultiSelectCombobox items={procItems} selected={f.procs} onChange={procs => update({ procs })}
-                  placeholder="搜索 65 nm、28 nm、BCD、GaN…" />
+                  placeholder={activePacks.some(isOpticalPack) ? '搜索 28 nm、GaN、SiPh、SiN、TFLN…' : '搜索 65 nm、28 nm、BCD、GaN…'} />
                 {f.procs.length > 1 && <MatchMode label="工艺组合" value={f.procMode}
                   onChange={procMode => update({ procMode })} />}
               </Row>

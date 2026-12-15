@@ -192,10 +192,14 @@ def verify_packs(browser, url):
     assert page.evaluate("__EXPLORER_DIAG__.activePacks") == ["ic"]
     paths = page.evaluate("PAPERS_MANIFEST.shards.filter(s => s.pack === 'rf').map(s => '/' + s.file)")
     assert not any(path.endswith(tuple(paths)) for path in requests)
-    page.get_by_test_id("filter-venues").click()
+    # The 4-pack domain bar must be permanently visible outside collapsed filter sheets.
+    expect(page.get_by_role("group", name="领域分包")).to_be_visible()
     expected_packs = page.evaluate("[...new Set(PAPERS_MANIFEST.shards.map(s => s.pack))].sort()")
     group = page.get_by_role("group", name="领域分包").get_by_role("button")
     assert sorted(group.evaluate_all("buttons => buttons.map(b => b.dataset.testid.slice(5))")) == expected_packs
+    page.get_by_test_id("filter-topics").click()
+    expect(page.get_by_test_id("topic-filter-groups")).not_to_contain_text("光通信 / 相干")
+    page.get_by_test_id("filter-venues").click()
     expect(page.get_by_test_id("pack-rf")).to_have_attribute("aria-pressed", "false")
     page.get_by_test_id("pack-rf").click()
     page.wait_for_function("__EXPLORER_DIAG__.activePacks.includes('rf')")
@@ -226,6 +230,16 @@ def verify_packs(browser, url):
     assert set(page.evaluate("__EXPLORER_DIAG__.activePacks")) == {"ic", "rf", "optics_core", "optics_broad"}
     assert page.evaluate("__PAPER_EXPLORER__.getAllRowCount()") == 344864
     assert page.evaluate("__EXPLORER_DIAG__.localRowCacheLength") == (0 if url.startswith(("http://", "https://")) else 344864)
+    # Verify domain subgroup selection inside venues and grouped optical topics.
+    expect(page.get_by_test_id("venue-subgroup-journal-optics")).to_be_visible()
+    page.get_by_test_id("venue-subgroup-journal-optics").click()
+    page.wait_for_function("__EXPLORER_DIAG__.venues.includes('JLT') && !__EXPLORER_DIAG__.venues.includes('JSSC')")
+    page.get_by_test_id("venue-subgroup-journal-optics").click()
+    page.wait_for_function("__EXPLORER_DIAG__.venues.length === 0")
+    page.get_by_test_id("filter-topics").click()
+    expect(page.get_by_test_id("topic-filter-groups")).to_contain_text("光通信 / 相干")
+    expect(page.get_by_test_id("ic-presets")).to_contain_text("硅光 / CPO")
+    page.get_by_test_id("filter-topics").click()
     if url.startswith(("http://", "https://")):
         assert page.evaluate("__EXPLORER_DIAG__.engineBackend") == "wasm"
     field = page.get_by_label("搜索论文", exact=True)

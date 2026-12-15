@@ -17,22 +17,55 @@ export const TOPIC_DISPLAY_ORDER = rules.analytics.topicOrder
 const EXCLUDED_NORMAFFS = new Set(rules.analytics.excludedAffiliations)
 const EXCLUDED_AUTHORS = new Set(rules.analytics.excludedAuthors)
 
+export const OPTICAL_TOPICS = [
+  '光通信系统与相干传输',
+  '硅光与光子集成电路',
+  '激光器/调制器与光电器件',
+  '通用光学与基础光子学',
+]
+export const META_TOPICS = ['其他/待归类', '编辑部/索引/更正/评论']
+export const OPTICAL_ONLY_SUBTAGS = [
+  'CPO / 共封装光学',
+  '硅光 / SiPh',
+  'TFLN / 铌酸锂',
+  '相干光通信',
+  'IM/DD / PAM4 光链路',
+  '微环调制器 / MRM',
+  '马赫曾德尔 / MZM',
+  '激光器 / DFB / VCSEL',
+  '光电探测器 / PD / APD',
+  '光频梳 / Microcomb',
+  '光计算 / 光神经网络',
+  '光纤放大器 / EDFA / SOA',
+  '光纤传感 / 光栅',
+  '量子光子 / 单光子',
+]
+export const OPTICAL_ONLY_PROCS = [
+  'SiPh / 硅光',
+  'SiN / 氮化硅',
+  'TFLN / 薄膜铌酸锂',
+  'SiO2 / PLC',
+  'III-V/Si 异质集成',
+]
+
 export const QUICK_PRESETS = [
   { id: 'all', label: '全部', kind: 'reset' },
-  { id: 'wpt', label: 'WPT / 整流器', kind: 'subtags', subtags: ['WPT / 无线供电', 'Rectifier / 整流器'] },
-  { id: 'simo', label: 'SIMO / DC-DC', kind: 'subtags', subtags: ['SIMO / 多路输出', 'Buck / Boost / DC-DC', 'SC / 混合转换器'] },
-  { id: 'ldo', label: 'LDO / 基准源', kind: 'subtags', subtags: ['LDO', '基准源 / Bandgap'] },
-  { id: 'comp', label: '比较器 / 运放', kind: 'subtags', subtags: ['比较器', '运放 / 缓冲器'] },
-  { id: 'adc', label: 'SAR / ΔΣ ADC', kind: 'subtags', subtags: ['SAR ADC', 'Delta-Sigma / DSM'] },
-  { id: 'pll', label: 'PLL / 时钟', kind: 'subtags', subtags: ['PLL / 频率合成', 'VCO / 振荡器'] },
-  { id: 'mmwave', label: '毫米波 / 射频', kind: 'subtags', subtags: ['毫米波 / mmWave', '相控阵 / 波束成形', 'PA 功放', 'LNA', '太赫兹 / Sub-THz'] },
-  { id: 'antenna', label: '天线 / 微波无源', kind: 'subtags', subtags: ['天线 / 阵列天线', '波导 / SIW / 传输线', '微波滤波器 / 双工器', '耦合器 / 功分器 / 巴伦', '超材料 / 超表面 / RIS'] },
-  { id: 'cim', label: '存内计算 / AI', kind: 'subtags', subtags: ['存内计算 / CIM', 'AI / 神经网络加速'] },
-  { id: 'vlsidev', label: '先进器件 / 3D封装', kind: 'subtags', subtags: ['先进晶体管 / 二维 / 铁电', 'Chiplet / 3D-IC / 封装'] },
-  { id: 'optics_cpo', label: '硅光 / CPO', kind: 'subtags', packs: ['optics_core'], subtags: ['硅光 / SiPh', 'CPO / 共封装光学'] },
-  { id: 'optics_coherent', label: '相干 / PAM4', kind: 'subtags', packs: ['optics_core'], subtags: ['相干光通信', 'IM/DD / PAM4 光链路'] },
-  { id: 'optics_device', label: '激光器 / 调制器', kind: 'subtags', packs: ['optics_core', 'optics_broad'], subtags: ['激光器 / DFB / VCSEL', '马赫曾德尔 / MZM', '微环调制器 / MRM'] },
-  { id: 'optics_comb', label: '光频梳 / 光计算', kind: 'subtags', packs: ['optics_core', 'optics_broad'], subtags: ['光频梳 / Microcomb', '光计算 / 光神经网络'] },
+  { id: 'wpt', label: 'WPT / 整流器', kind: 'subtags', domain: 'ic', packs: ['ic', 'rf'], subtags: ['WPT / 无线供电', 'Rectifier / 整流器'] },
+  { id: 'simo', label: 'SIMO / DC-DC', kind: 'subtags', domain: 'ic', packs: ['ic'], subtags: ['SIMO / 多路输出', 'Buck / Boost / DC-DC', 'SC / 混合转换器'] },
+  { id: 'ldo', label: 'LDO / 基准源', kind: 'subtags', domain: 'ic', packs: ['ic'], subtags: ['LDO', '基准源 / Bandgap'] },
+  { id: 'comp', label: '比较器 / 运放', kind: 'subtags', domain: 'ic', packs: ['ic'], subtags: ['比较器', '运放 / 缓冲器'] },
+  { id: 'adc', label: 'SAR / ΔΣ ADC', kind: 'subtags', domain: 'ic', packs: ['ic'], subtags: ['SAR ADC', 'Delta-Sigma / DSM'] },
+  { id: 'pll', label: 'PLL / 时钟', kind: 'subtags', domain: 'ic', packs: ['ic', 'rf'], subtags: ['PLL / 频率合成', 'VCO / 振荡器'] },
+  { id: 'mmwave', label: '毫米波 / 射频', kind: 'subtags', domain: 'ic', packs: ['ic', 'rf'], subtags: ['毫米波 / mmWave', '相控阵 / 波束成形', 'PA 功放', 'LNA', '太赫兹 / Sub-THz'] },
+  { id: 'antenna', label: '天线 / 微波无源', kind: 'subtags', domain: 'ic', packs: ['rf'], subtags: ['天线 / 阵列天线', '波导 / SIW / 传输线', '微波滤波器 / 双工器', '耦合器 / 功分器 / 巴伦', '超材料 / 超表面 / RIS'] },
+  { id: 'cim', label: '存内计算 / AI', kind: 'subtags', domain: 'ic', packs: ['ic'], subtags: ['存内计算 / CIM', 'AI / 神经网络加速'] },
+  { id: 'vlsidev', label: '先进器件 / 3D封装', kind: 'subtags', domain: 'ic', packs: ['ic'], subtags: ['先进晶体管 / 二维 / 铁电', 'Chiplet / 3D-IC / 封装'] },
+  { id: 'optics_cpo', label: '硅光 / CPO', kind: 'subtags', domain: 'optics', packs: ['optics_core', 'optics_broad'], subtags: ['硅光 / SiPh', 'CPO / 共封装光学'] },
+  { id: 'optics_coherent', label: '相干 / PAM4', kind: 'subtags', domain: 'optics', packs: ['optics_core', 'optics_broad'], subtags: ['相干光通信', 'IM/DD / PAM4 光链路'] },
+  { id: 'optics_device', label: '激光器 / 调制器', kind: 'subtags', domain: 'optics', packs: ['optics_core', 'optics_broad'], subtags: ['激光器 / DFB / VCSEL', '马赫曾德尔 / MZM', '微环调制器 / MRM'] },
+  { id: 'optics_comb', label: '光频梳 / 光计算', kind: 'subtags', domain: 'optics', packs: ['optics_core', 'optics_broad'], subtags: ['光频梳 / Microcomb', '光计算 / 光神经网络'] },
+  { id: 'optics_fiber', label: '光放大 / 光纤传感', kind: 'subtags', domain: 'optics', packs: ['optics_core', 'optics_broad'], subtags: ['光纤放大器 / EDFA / SOA', '光纤传感 / 光栅'] },
+  { id: 'optics_quantum', label: '量子光子 / 探测', kind: 'subtags', domain: 'optics', packs: ['optics_core', 'optics_broad'], subtags: ['量子光子 / 单光子', '光电探测器 / PD / APD'] },
   { id: 'recent3', label: '近三年', kind: 'years', range: [2024, 2026] },
 ]
 
